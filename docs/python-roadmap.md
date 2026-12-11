@@ -9,20 +9,15 @@ This is the agreed roadmap, not a statement that all engines already exist.
 Each engine will have its own interface, dependencies, tests, and deployment
 boundary. We will implement and verify one focused feature at a time.
 
-Python's approved scope consists of these three engines:
-
 | Engine | Python responsibilities | Status |
 | --- | --- | --- |
 | Memory and Context Intelligence Engine | Process and organise memories; generate embeddings; perform semantic search and relevant retrieval; rank memories; detect duplicates and conflicts; summarise long conversations; prepare useful context for AI models. | Planned |
-| Voice and Audio Intelligence Engine | Process and convert audio; detect voice activity; reduce noise; recognise speech; process transcripts; integrate specialist speech and voice models; analyse voice signals. | Testing |
 | AI Quality and Evaluation Engine | Compare AI models; test reasoning and accuracy; evaluate Nigerian English and Pidgin, PADI's personality and humour; measure response speed and cost; run quality regression checks after changes. | Planned |
 
-The current Voice and Audio Intelligence Engine lives in `services/voice`. Go
-also has a bounded model-by-model evaluation runner and PADI regression cases;
-the Python quality/evaluation service itself remains planned. The memory/context
-and quality/evaluation engines will be added as separate Python services when
-their feature requirements are agreed. They are not empty endpoints or
-simulated implementations in the current application.
+Python currently supplies the shared personality instructions in
+`services/padi_personality`. Go has a bounded model-by-model evaluation runner
+and PADI regression cases. The memory/context and quality/evaluation engines
+will be added as separate Python services when their feature requirements are agreed.
 
 The existing verified personal-memory feature stays intact: Go/PostgreSQL
 currently stores approved facts and uses basic relevance selection. That is

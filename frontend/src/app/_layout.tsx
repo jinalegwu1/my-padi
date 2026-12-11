@@ -10,7 +10,7 @@ import * as Notifications from 'expo-notifications';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { ActivityIndicator, useColorScheme, View } from 'react-native';
+import { ActivityIndicator, Platform, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { palette } from '@/constants/theme';
@@ -95,17 +95,13 @@ function ThemedStack() {
         <Stack.Screen name="index" />
         <Stack.Screen name="onboarding" options={{ animation: 'fade' }} />
         <Stack.Screen name="(tabs)" />
-        <Stack.Screen
-          name="voice"
-          options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
-        />
         <Stack.Screen name="memory" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="device-actions" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="weather" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="auth" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="+not-found" options={{ headerShown: true, title: 'Not found' }} />
       </Stack>
-      <StatusBar style={pathname === '/onboarding/country' ? 'dark' : pathname === '/onboarding/welcome' || scheme === 'dark' ? 'light' : 'dark'} />
+      <StatusBar style={pathname.startsWith('/onboarding/') || pathname === '/auth' || scheme === 'dark' ? 'light' : 'dark'} />
     </ThemeProvider>
   );
 }
@@ -118,6 +114,16 @@ export default function RootLayout() {
     PlusJakartaSans_700Bold,
     PlusJakartaSans_800ExtraBold,
   });
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || __DEV__ || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      return;
+    }
+
+    void navigator.serviceWorker.register('/service-worker.js').catch((error: unknown) => {
+      console.warn('PADI could not register its offline web app support.', error);
+    });
+  }, []);
 
   if (!fontsLoaded) {
     return (

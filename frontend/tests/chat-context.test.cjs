@@ -36,3 +36,12 @@ test('private account-tagged recalled replies are not displayed to another accou
     { id: 'greeting', role: 'padi', text: 'Local greeting' }];
   assert.deepEqual(visibleChatMessages(history, 'b').map(item => item.text), ['B private recalled fact', 'Local greeting']);
 });
+
+test('saved messages with extra metadata can be read and continued as text', () => {
+  const saved = { ...message('Previous reply', 3), previousPreview: 'Previous' };
+  assert.deepEqual(visibleChatMessages([saved], 'a'), [saved]);
+  assert.deepEqual(chatContext([saved], 'a'), {
+    memoryRevision: 3,
+    messages: [{ role: 'assistant', content: 'Previous reply' }],
+  });
+});

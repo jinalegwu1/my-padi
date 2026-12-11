@@ -12,15 +12,6 @@ import (
 	"github.com/jinalegwu1/my-padi/backend/internal/auth"
 )
 
-type integrationCodeSender struct {
-	code string
-}
-
-func (sender *integrationCodeSender) SendCode(_ context.Context, _ string, code string) error {
-	sender.code = code
-	return nil
-}
-
 func TestPostgresAuthenticationAndUsageIntegration(t *testing.T) {
 	databaseURL := os.Getenv("PADI_TEST_DATABASE_URL")
 	if databaseURL == "" {
@@ -42,7 +33,7 @@ func TestPostgresAuthenticationAndUsageIntegration(t *testing.T) {
 	provider := fmt.Sprintf("integration-%d", time.Now().UnixNano())
 	defer func() {
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM users WHERE phone_number = $1`, phoneNumber)
-		_, _ = db.ExecContext(context.Background(), `DELETE FROM auth_challenges WHERE phone_number = $1`, phoneNumber)
+		_, _ = db.ExecContext(context.Background(), `DELETE FROM auth_password_attempts WHERE phone_number = $1`, phoneNumber)
 		_, _ = db.ExecContext(context.Background(), `DELETE FROM ai_provider_usage_periods WHERE provider = $1`, provider)
 	}()
 
@@ -50,20 +41,16 @@ func TestPostgresAuthenticationAndUsageIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAuthStore() error = %v", err)
 	}
-	sender := &integrationCodeSender{}
-	service, err := auth.NewService(store, sender, []byte("integration-test-pepper-0123456789"))
+	service, err := auth.NewService(store)
 	if err != nil {
 		t.Fatalf("NewService() error = %v", err)
 	}
-	challenge, err := service.RequestRegistration(ctx, auth.Profile{
+	const password = "padi06"
+	session, err := service.Register(ctx, auth.Profile{
 		FullName: "Integration Test", DateOfBirth: "1990-01-01", PhoneNumber: phoneNumber,
-	}, "127.0.0.1")
+	}, password, "127.0.0.1")
 	if err != nil {
-		t.Fatalf("RequestRegistration() error = %v", err)
-	}
-	session, err := service.Verify(ctx, challenge.ID, sender.code)
-	if err != nil {
-		t.Fatalf("Verify() error = %v", err)
+		t.Fatalf("Register() error = %v", err)
 	}
 	user, err := service.Authenticate(ctx, session.Token)
 	if err != nil {
@@ -92,6 +79,30 @@ func TestPostgresAuthenticationAndUsageIntegration(t *testing.T) {
 	}
 	if _, err := service.Authenticate(ctx, session.Token); !errors.Is(err, auth.ErrUnauthenticated) {
 		t.Fatalf("Authenticate() after logout error = %v, want unauthenticated", err)
+	}
+	if _, err := service.Login(ctx, phoneNumber, "wrong!", "127.0.0.1"); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("Login() with wrong password error = %v, want invalid credentials", err)
+	}
+	signedIn, err := service.Login(ctx, phoneNumber, password, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("Login() with six-character password: %v", err)
+	}
+	if signedIn.User.ID != user.ID || signedIn.Token == session.Token {
+		t.Fatal("sign-in did not issue a fresh session for the registered account")
+	}
+	recovery := auth.PasswordRecovery{PhoneNumber: phoneNumber, DateOfBirth: "1991-01-01", Password: "fresh6"}
+	if err := service.RecoverPassword(ctx, recovery, ""); !errors.Is(err, auth.ErrRecoveryMismatch) {
+		t.Fatalf("RecoverPassword() with wrong birth date: %v", err)
+	}
+	recovery.DateOfBirth = "1990-01-01"
+	if err := service.RecoverPassword(ctx, recovery, ""); err != nil {
+		t.Fatalf("RecoverPassword(): %v", err)
+	}
+	if _, err := service.Authenticate(ctx, signedIn.Token); !errors.Is(err, auth.ErrUnauthenticated) {
+		t.Fatal("the previous PostgreSQL session remained active after a reset")
+	}
+	if _, err := service.Login(ctx, phoneNumber, recovery.Password, ""); err != nil {
+		t.Fatalf("Login() after recovery: %v", err)
 	}
 
 	limiter, err := NewAIUsageLimiter(ctx, db)

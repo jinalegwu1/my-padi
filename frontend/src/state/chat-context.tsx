@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 
 import { nextId } from '@/data/mock-conversations';
 import { usePersistentState } from '@/hooks/use-persistent-state';
-import { APIError, sendChat, streamChat, streamVoiceChat, submitResponseFeedback } from '@/lib/api';
+import { APIError, sendChat, streamChat, submitResponseFeedback } from '@/lib/api';
 import { hasBackend } from '@/lib/config';
 import { chatContext, conversationHistory, conversationMessages } from '@/lib/chat-context';
 import { greetingRequest, nextCheckIn } from '@/lib/greeting';
@@ -12,7 +12,12 @@ import type { Message, ResponseRating } from '@/types';
 type SendResult = { status: 'sent' | 'unauthorized' | 'failed' | 'ignored'; reply?: string; messageID?: string };
 const ChatContext = createContext<ReturnType<typeof useChatState> | null>(null);
 
-/** Text and voice share the selected check-in and its in-flight request. */
+type SendOptions = {
+  signal?: AbortSignal;
+  onDelta?: (delta: string) => void;
+  greetingLanguage?: string;
+};
+
 function useChatState() {
   const [savedMessages, setMessages, status] = usePersistentState<Message[]>('chat-messages', []);
   const latest = useRef(savedMessages);
@@ -43,8 +48,11 @@ function useChatState() {
     return () => { epoch.current++; active.current?.abort(); unsubscribe(); };
   }, [newChat]);
 
-  const performSend = useCallback(async (rawText: string, expectedUserID?: string, viaVoice = false, signal?: AbortSignal, languageCode?: string,
-    onDelta?: (delta: string) => void, onStart?: (messageID: string) => void, greeting = false): Promise<SendResult> => {
+  const performSend = useCallback(async (
+    rawText: string,
+    expectedUserID?: string,
+    { signal, onDelta, greetingLanguage }: SendOptions = {},
+  ): Promise<SendResult> => {
     const text = rawText.trim();
     if (!text || active.current || status !== 'ready' || signal?.aborted) return { status: 'ignored' };
     if (!hasBackend) {
@@ -65,34 +73,32 @@ function useChatState() {
     let requestMemoryRevision = 0;
     const removeTurn = () => setMessages(prev => prev.filter(message => message.id !== pending?.id && message.id !== userMessage?.id));
     const keepPartialStream = () => setMessages(prev => prev.map(message => message.id === userMessage?.id
-      ? {...message,backendChat:viaVoice,memoryRevision:requestMemoryRevision}
+      ? { ...message, backendChat: false, memoryRevision: requestMemoryRevision }
       : message.id === pending?.id
-      ? { ...message, text: streamedText, pending: false, backendChat: viaVoice, memoryRevision:requestMemoryRevision, partial: true, voiceInterrupted: viaVoice }
+      ? { ...message, text: streamedText, pending: false, backendChat: false, memoryRevision: requestMemoryRevision, partial: true }
       : message));
     try {
       const session = await readSession();
       if (controller.signal.aborted || started !== epoch.current) return { status: 'ignored' };
       if (!session) return { status: 'unauthorized' };
       if (expectedUserID && session.user.id !== expectedUserID) return { status: 'ignored' };
-      if (!greeting) userMessage = { id: nextId('user'), role: 'user', text, createdAt: Date.now(), backendUserID: session.user.id, conversationID: threadID, viaVoice };
-      pending = { id: viaVoice ? nextId('padi') : nextId('pending'), role: 'padi', text: '', createdAt: Date.now(), pending: true, backendUserID: session.user.id, conversationID: threadID, viaVoice };
+      if (greetingLanguage === undefined) userMessage = { id: nextId('user'), role: 'user', text, createdAt: Date.now(), backendUserID: session.user.id, conversationID: threadID };
+      pending = { id: nextId('pending'), role: 'padi', text: '', createdAt: Date.now(), pending: true, backendUserID: session.user.id, conversationID: threadID };
       const thread = conversationMessages(latest.current, threadID);
       const context = chatContext(thread, session.user.id);
-      const cue = greeting ? nextCheckIn(latest.current, session.user.id) : undefined;
+      const cue = greetingLanguage !== undefined ? nextCheckIn(latest.current, session.user.id) : undefined;
       if (cue) pending.checkIn = cue;
       requestMemoryRevision = context.memoryRevision;
       setMessages(prev => [...prev, ...(userMessage ? [userMessage] : []), pending!]);
-      if (viaVoice) onStart?.(pending.id);
       try {
         const messages = [...context.messages, { role: 'user' as const, content: cue ? greetingRequest(cue) : text }];
-        const stream = viaVoice ? streamVoiceChat : streamChat;
-        const response = viaVoice || onDelta
-          ? await stream(session.token, messages, context.memoryRevision, controller.signal, delta => {
+        const response = onDelta
+          ? await streamChat(session.token, messages, context.memoryRevision, controller.signal, delta => {
             streamedText += delta;
             setMessages(prev => prev.map(message => message.id === pending!.id ? { ...message, text: streamedText } : message));
-            onDelta?.(delta);
-          }, context.voiceContext, languageCode, greeting, viaVoice ? 'voice' : 'text')
-          : await sendChat(session.token, messages, context.memoryRevision, controller.signal, 'text', context.voiceContext, languageCode, greeting);
+            onDelta(delta);
+          }, greetingLanguage)
+          : await sendChat(session.token, messages, context.memoryRevision, controller.signal, greetingLanguage);
         const currentSession = await readSession();
         if (controller.signal.aborted || started !== epoch.current || currentSession?.token !== session.token) {
           removeTurn();
@@ -135,14 +141,9 @@ function useChatState() {
   const send = useCallback(async (text: string, expectedUserID?: string) => (await performSend(text, expectedUserID)).status, [performSend]);
   const sendWithResponse = useCallback((text: string, expectedUserID?: string) => performSend(text, expectedUserID), [performSend]);
   const sendStreamingText = useCallback((text: string, owner: string, signal: AbortSignal, onDelta: (delta: string) => void) =>
-    performSend(text, owner, false, signal, undefined, onDelta), [performSend]);
-  const sendVoice = useCallback((text: string, expectedUserID: string, signal: AbortSignal, languageCode = 'en-NG',
-    onDelta?: (delta: string) => void, onStart?: (messageID: string) => void) =>
-    performSend(text, expectedUserID, true, signal, languageCode, onDelta, onStart), [performSend]);
-  const greet = useCallback((expectedUserID: string, languageCode = 'en-NG', signal?: AbortSignal,
-    onDelta?: (delta: string) => void) => {
-    return performSend(greetingRequest(), expectedUserID, !!signal, signal, languageCode, onDelta, undefined, true);
-  }, [performSend]);
+    performSend(text, owner, { signal, onDelta }), [performSend]);
+  const greet = useCallback((owner: string, languageCode = 'en-NG', signal?: AbortSignal) =>
+    performSend(greetingRequest(), owner, { signal, greetingLanguage: languageCode }), [performSend]);
   const rateResponse = useCallback(async (messageID: string, rating: ResponseRating) => {
     const message = latest.current.find(item => item.id === messageID);
     if (!message || message.role !== 'padi' || !message.backendChat || !message.backendUserID) {
@@ -160,10 +161,7 @@ function useChatState() {
       ? { ...item, responseFeedback: rating }
       : item));
   }, [setMessages]);
-  const delivered=useCallback((id:string,text:string,interrupted:boolean,accountID:string)=>{
-    setMessages(prev=>prev.map(message=>message.id===id&&message.backendUserID===accountID?{...message,voiceSpokenText:text,voiceInterrupted:interrupted}:message));
-  },[setMessages]);
-  return { messages, status, isThinking, sendError, send, sendWithResponse, sendStreamingText, sendVoice, greet, rateResponse, delivered,
+  return { messages, status, isThinking, sendError, send, sendWithResponse, sendStreamingText, greet, rateResponse,
     conversationID, historyFor, selectConversation, newChat };
 }
 

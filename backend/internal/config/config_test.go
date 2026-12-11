@@ -2,30 +2,6 @@ package config
 
 import "testing"
 
-func TestDevelopmentOTPBypass(t *testing.T) {
-	for _, test := range []struct {
-		name, environment, flag string
-		want                    bool
-		wantError               bool
-	}{
-		{name: "default keeps OTP", environment: "production"},
-		{name: "explicit disabled switch", environment: "production", flag: "false"},
-		{name: "development opt in", environment: "development", flag: "true", want: true},
-		{name: "production rejected", environment: "production", flag: "true", wantError: true},
-		{name: "missing environment rejected", flag: "true", wantError: true},
-		{name: "invalid flag rejected", environment: "development", flag: "typo", wantError: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Setenv("PADI_ENV", test.environment)
-			t.Setenv("PADI_DEV_BYPASS_OTP", test.flag)
-			got, err := DevelopmentOTPBypass()
-			if got != test.want || (err != nil) != test.wantError {
-				t.Fatalf("DevelopmentOTPBypass() = %v, %v; want %v, error=%v", got, err, test.want, test.wantError)
-			}
-		})
-	}
-}
-
 func TestDevelopmentAIUsageBypass(t *testing.T) {
 	for _, test := range []struct {
 		name, environment, flag string

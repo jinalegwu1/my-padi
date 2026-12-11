@@ -142,9 +142,9 @@ func TestRouterTriesPrimaryBeforeFallbackForEveryTask(t *testing.T) {
 			wantContent: "primary",
 		},
 		{
-			name:        "simple conversation tries fast model first",
+			name:        "simple conversation tries primary first",
 			request:     testRequest(TaskConversation, ComplexitySimple),
-			wantContent: "fast",
+			wantContent: "primary",
 		},
 		{
 			name:        "complex task tries primary first",
@@ -157,9 +157,9 @@ func TestRouterTriesPrimaryBeforeFallbackForEveryTask(t *testing.T) {
 			wantContent: "primary",
 		},
 		{
-			name:        "technical assistance with simple complexity tries fast model first",
+			name:        "technical assistance with simple complexity tries primary first",
 			request:     testRequest(TaskTechnical, ComplexitySimple),
-			wantContent: "fast",
+			wantContent: "primary",
 		},
 		{
 			name:        "decision support tries primary first",
@@ -204,7 +204,7 @@ func TestRouterTriesPrimaryBeforeFallbackForEveryTask(t *testing.T) {
 	}
 }
 
-func TestRouterFallsBackGroqThenOpenRouterThenZAIForEveryTask(t *testing.T) {
+func TestRouterFallsBackZAIThenGroqThenOpenRouterThenAgnesForEveryTask(t *testing.T) {
 	tests := []struct {
 		name       string
 		task       Task
@@ -215,19 +215,21 @@ func TestRouterFallsBackGroqThenOpenRouterThenZAIForEveryTask(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			zai := &fakeProvider{err: &ProviderError{Provider: ProviderZAI, Status: 503, Retryable: true}}
 			groq := &fakeProvider{err: &ProviderError{Provider: ProviderGroq, Status: 503, Retryable: true}}
 			openrouter := &fakeProvider{err: &ProviderError{Provider: ProviderOpenRouter, Status: 503, Retryable: true}}
-			zai := &fakeProvider{response: Response{Content: "Z.ai fallback"}}
+			agnes := &fakeProvider{response: Response{Content: "Agnes fallback"}}
 			var events []Event
 			router := testRouter(t, []ModelConfig{
+				{ID: "zai-primary", Provider: ProviderZAI, Model: ZAIFlashModel},
 				{ID: "groq-fast", Provider: ProviderGroq, Model: "openai/gpt-oss-20b"},
 				{ID: "openrouter-backup", Provider: ProviderOpenRouter, Model: "nvidia/nemotron-3.5-lightning:free"},
-				{ID: "zai-reasoning", Provider: ProviderZAI, Model: ZAIFlashModel},
+				{ID: "agnes-fallback", Provider: ProviderAgnes, Model: AgnesFlashModel},
 			}, map[string]Provider{
-				ProviderGroq: groq, ProviderOpenRouter: openrouter, ProviderZAI: zai,
+				ProviderZAI: zai, ProviderGroq: groq, ProviderOpenRouter: openrouter, ProviderAgnes: agnes,
 			}, RoutingConfig{
-				PrimaryModel: "groq-fast", FastModel: "groq-fast",
-				BackupModel: "openrouter-backup", ReasoningModel: "zai-reasoning",
+				PrimaryModel: "zai-primary", FastModel: "groq-fast",
+				BackupModel: "openrouter-backup", ReasoningModel: "agnes-fallback",
 			}, ObserverFunc(func(event Event) { events = append(events, event) }))
 
 			response, err := router.Generate(context.Background(), Request{
@@ -238,29 +240,30 @@ func TestRouterFallsBackGroqThenOpenRouterThenZAIForEveryTask(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Generate() error = %v", err)
 			}
-			if response.Provider != ProviderZAI || response.Content != "Z.ai fallback" {
-				t.Fatalf("response = %+v, want successful Z.ai third fallback", response)
+			if response.Provider != ProviderAgnes || response.Content != "Agnes fallback" {
+				t.Fatalf("response = %+v, want successful Agnes final fallback", response)
 			}
-			if groq.callCount() != 1 || openrouter.callCount() != 1 || zai.callCount() != 1 {
-				t.Fatalf("calls = Groq:%d OpenRouter:%d Z.ai:%d, want one per provider",
-					groq.callCount(), openrouter.callCount(), zai.callCount())
+			if zai.callCount() != 1 || groq.callCount() != 1 || openrouter.callCount() != 1 || agnes.callCount() != 1 {
+				t.Fatalf("calls = Z.ai:%d Groq:%d OpenRouter:%d Agnes:%d, want one per provider",
+					zai.callCount(), groq.callCount(), openrouter.callCount(), agnes.callCount())
 			}
-			if len(events) != 3 || events[0].Provider != ProviderGroq ||
-				events[1].Provider != ProviderOpenRouter || events[2].Provider != ProviderZAI {
-				t.Fatalf("attempt order = %+v, want Groq -> OpenRouter -> Z.ai", events)
+			if len(events) != 4 || events[0].Provider != ProviderZAI ||
+				events[1].Provider != ProviderGroq || events[2].Provider != ProviderOpenRouter ||
+				events[3].Provider != ProviderAgnes {
+				t.Fatalf("attempt order = %+v, want Z.ai -> Groq -> OpenRouter -> Agnes", events)
 			}
 		})
 	}
 }
 
-func TestRouterUsesGroqPrimaryThenOpenRouterForConversationFallback(t *testing.T) {
-	groq := &fakeProvider{err: &ProviderError{Provider: ProviderGroq, Status: 429, Retryable: true}}
-	openrouter := &fakeProvider{response: Response{Content: "OpenRouter conversation fallback"}}
+func TestRouterUsesZAIPrimaryThenGroqFastForConversationFallback(t *testing.T) {
+	zai := &fakeProvider{err: &ProviderError{Provider: ProviderZAI, Status: 429, Retryable: true}}
+	groq := &fakeProvider{response: Response{Content: "Groq conversation fallback"}}
 	router := testRouter(t, []ModelConfig{
+		{ID: "zai-primary", Provider: ProviderZAI, Model: ZAIFlashModel},
 		{ID: "groq-fast", Provider: ProviderGroq, Model: "groq-model"},
-		{ID: "openrouter-backup", Provider: ProviderOpenRouter, Model: "backup-model"},
-	}, map[string]Provider{ProviderGroq: groq, ProviderOpenRouter: openrouter},
-		RoutingConfig{PrimaryModel: "groq-fast", FastModel: "groq-fast", BackupModel: "openrouter-backup"}, nil)
+	}, map[string]Provider{ProviderZAI: zai, ProviderGroq: groq},
+		RoutingConfig{PrimaryModel: "zai-primary", FastModel: "groq-fast"}, nil)
 
 	response, err := router.Generate(context.Background(), Request{
 		Messages:   []Message{{Role: RoleUser, Content: "Fine and you?"}},
@@ -270,75 +273,10 @@ func TestRouterUsesGroqPrimaryThenOpenRouterForConversationFallback(t *testing.T
 	if err != nil {
 		t.Fatalf("Generate() error = %v", err)
 	}
-	if response.Provider != ProviderOpenRouter || response.Content != "OpenRouter conversation fallback" ||
-		groq.callCount() != 1 || openrouter.callCount() != 1 {
-		t.Fatalf("response=%+v calls Groq:%d OpenRouter:%d; want Groq primary then OpenRouter fallback",
-			response, groq.callCount(), openrouter.callCount())
-	}
-}
-
-func TestRouterVoiceUsesOnlyGeminiThenGroqFallback(t *testing.T) {
-	gemini := &fakeProvider{err: &ProviderError{Provider: "gemini", Status: 503, Retryable: true}}
-	groq := &fakeProvider{response: Response{Content: "groq voice answer"}}
-	openrouter := &fakeProvider{response: Response{Content: "unexpected backup"}}
-	router := testRouter(t, []ModelConfig{
-		{ID: "gemini-primary", Provider: "gemini", Model: "gemini-model", Retries: 2},
-		{ID: "groq-fast", Provider: "groq", Model: "groq-model"},
-		{ID: "openrouter-backup", Provider: "openrouter", Model: "backup-model"},
-	}, map[string]Provider{
-		"gemini": gemini, "groq": groq, "openrouter": openrouter,
-	}, RoutingConfig{
-		PrimaryModel: "gemini-primary",
-		FastModel:    "groq-fast",
-		BackupModel:  "openrouter-backup",
-	}, nil)
-
-	candidates := router.candidates(Request{Voice: true})
-	if len(candidates) != 2 || candidates[0] != "gemini-primary" || candidates[1] != "groq-fast" {
-		t.Fatalf("voice candidates = %v, want Gemini then Groq", candidates)
-	}
-
-	response, err := router.Generate(context.Background(), Request{
-		Messages:   []Message{{Role: RoleUser, Content: "What is the weather?"}},
-		Task:       TaskConversation,
-		Complexity: ComplexitySimple,
-		Voice:      true,
-	})
-	if err != nil {
-		t.Fatalf("Generate() error = %v", err)
-	}
-	if response.Content != "groq voice answer" {
-		t.Fatalf("response content = %q, want Groq fallback answer", response.Content)
-	}
-	if gemini.callCount() != 1 {
-		t.Errorf("Gemini calls = %d, want 1 immediate fallback attempt; response provider=%q", gemini.callCount(), response.Provider)
-	}
-	if groq.callCount() != 1 {
-		t.Errorf("Groq calls = %d, want 1", groq.callCount())
-	}
-	if openrouter.callCount() != 0 {
-		t.Errorf("OpenRouter calls = %d, want 0 for voice routing", openrouter.callCount())
-	}
-}
-
-func TestRouterVoiceStreamingSupportsConfiguredTextModels(t *testing.T) {
-	router := testRouter(t, []ModelConfig{
-		{ID: "gemini-main", Provider: ProviderGemini, Model: "gemini-model"},
-		{ID: "groq-fast", Provider: ProviderGroq, Model: "openai/gpt-oss-20b"},
-	}, map[string]Provider{ProviderGemini: geminiProvider{}, ProviderGroq: groqProvider{}},
-		RoutingConfig{PrimaryModel: "gemini-main", FastModel: "groq-fast"}, nil)
-	if !router.SupportsGroqVoiceStreaming() {
-		t.Fatal("configured Gemini and Groq text models should enable voice streaming")
-	}
-
-	request := Request{Messages: []Message{{Role: RoleUser, Content: "Hello"}}, Voice: true}
-	if _, err := router.StreamVoice(context.Background(), request, nil); err == nil {
-		t.Fatal("streaming without a configured Groq credential unexpectedly succeeded")
-	}
-
-	router.providers[ProviderGemini] = &fakeProvider{}
-	if router.SupportsGroqVoiceStreaming() {
-		t.Fatal("a provider without a streaming adapter enabled streaming")
+	if response.Provider != ProviderGroq || response.Content != "Groq conversation fallback" ||
+		zai.callCount() != 1 || groq.callCount() != 1 {
+		t.Fatalf("response=%+v calls Z.ai:%d Groq:%d; want Z.ai primary then Groq fallback",
+			response, zai.callCount(), groq.callCount())
 	}
 }
 

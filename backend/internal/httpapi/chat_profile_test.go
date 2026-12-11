@@ -65,9 +65,9 @@ func TestAccountContextIsBoundedProfileDataAndClientCannotReplaceIt(t *testing.T
 	}
 }
 
-func TestAccountRecallAcrossTextAndVoice(t *testing.T) {
+func TestAccountRecallWithAndWithoutStreaming(t *testing.T) {
 	const phone = "+12025550128"
-	for _, delivery := range []string{"text", "voice"} {
+	for _, stream := range []bool{false, true} {
 		gen := &testStreamingChat{}
 		store := &testMemoryAPI{snapshot: memory.Snapshot{Enabled: true, Revision: 2, Items: []memory.Item{
 			{Category: "preferences", Label: "Food", Value: "I like jollof."},
@@ -76,7 +76,7 @@ func TestAccountRecallAcrossTextAndVoice(t *testing.T) {
 		}}}
 		router := NewRouter(nil, Dependencies{Auth: testAuthAPI{user: auth.User{ID: "owner", FullName: "James", CountryCode: "NG", PhoneNumber: phone}}, Chat: gen, Memory: store})
 		for _, query := range []string{"what do you have to say about my president", "of my country", "what do I like and dislike?"} {
-			body, _ := json.Marshal(map[string]any{"delivery": delivery, "stream": delivery == "voice", "memory_revision": 2,
+			body, _ := json.Marshal(map[string]any{"delivery": "text", "stream": stream, "memory_revision": 2,
 				"messages": []ai.Message{{Role: ai.RoleUser, Content: "my president"}, {Role: ai.RoleAssistant, Content: "Which country?"}, {Role: ai.RoleUser, Content: query}}})
 			resp := memoryRequest(router, "POST", "/v1/chat", string(body), true)
 			var context strings.Builder
@@ -89,11 +89,11 @@ func TestAccountRecallAcrossTextAndVoice(t *testing.T) {
 				!strings.Contains(context.String(), `"account_name":"James"`) || !strings.Contains(context.String(), "I dislike loud music.") ||
 				!strings.Contains(context.String(), "I like jollof.") || strings.Contains(context.String(), phone) || strings.Contains(context.String(), "paused preference") ||
 				gen.request.Messages[len(gen.request.Messages)-1].Content != query || store.owner != "owner" {
-				t.Fatalf("%s did not receive the signed-in account context", delivery)
+				t.Fatalf("missing signed-in account context with stream=%t", stream)
 			}
 		}
 		before := gen.streamCalls + gen.generateCalls
-		body := `{"delivery":"` + delivery + `","stream":` + strconv.FormatBool(delivery == "voice") + `,"messages":[{"role":"user","content":"What's my contact number?"}]}`
+		body := `{"delivery":"text","stream":` + strconv.FormatBool(stream) + `,"messages":[{"role":"user","content":"What's my contact number?"}]}`
 		r := memoryRequest(router, "POST", "/v1/chat", body, true)
 		if r.Code != 200 || !strings.Contains(r.Body.String(), phone) || r.Header().Get("Cache-Control") != "no-store" || gen.streamCalls+gen.generateCalls != before {
 			t.Fatal("own phone lookup did not stay local")

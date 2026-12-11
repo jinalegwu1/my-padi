@@ -1,1 +1,1 @@
-export { default } from '@/components/entry/entry-screen';
+export { default } from '@/components/entry/country-screen';

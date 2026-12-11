@@ -49,37 +49,24 @@ For the focused real-account check of all four providers, use the
 without generating responses. Full verification requires the account keys,
 confirmed free access, approved models, and the PostgreSQL usage ledger.
 
-The Go backend provides a provider-neutral generation interface, configurable model registry and routing roles, bounded timeouts/retries, fallback, circuit breaking, and usage/cost telemetry. Runtime configuration supports the four selected providers: Gemini, OpenRouter, Groq, and Z.ai. PADI's agreed provider responsibilities and the difference between planned and implemented capabilities are documented in [the AI provider responsibilities agreement](../docs/ai-provider-responsibilities.md). Runtime model IDs and provider assignments remain environment-configured; no model is selected by default.
+The Go backend provides a provider-neutral generation interface, configurable model registry and routing roles, bounded timeouts/retries, fallback, circuit breaking, and usage/cost telemetry. The active text plan is Z.ai → Groq → OpenRouter → Agnes. A legacy Gemini adapter remains in the codebase but is not part of this route. PADI's agreed provider responsibilities and the difference between planned and implemented capabilities are documented in [the AI provider responsibilities agreement](../docs/ai-provider-responsibilities.md). Runtime model IDs and credentials remain environment-configured; no model registry is enabled by default.
 
 Configure approved free model IDs and API-key environment variable names without putting credentials in the JSON:
 
 ```sh
-export GROQ_API_KEY='your-secret'
-export OPENROUTER_API_KEY='your-secret'
-export PADI_AI_APPROVED_FREE_MODELS='groq:your-evaluated-model-id,openrouter:provider/model-id-verified-free'
-export PADI_AI_MODELS='[{"id":"main","provider":"groq","model":"your-evaluated-model-id","api_key_env":"GROQ_API_KEY"},{"id":"backup","provider":"openrouter","model":"provider/model-id-verified-free","api_key_env":"OPENROUTER_API_KEY"}]'
-export PADI_AI_PRIMARY_MODEL='main'
-export PADI_AI_FAST_MODEL='main'
-export PADI_AI_BACKUP_MODEL='backup'
-```
-
-Use `provider` values `gemini`, `openrouter`, `groq`, or `zai`; startup rejects other provider names. These providers use their standard API endpoint when `endpoint` is omitted. Z.ai currently accepts only the free `glm-4.7-flash` model with `ZAI_API_KEY`, using `https://api.z.ai/api/paas/v4/chat/completions`. Other provider model IDs remain configurable and must match the current catalog and approved free-account configuration. Set `api_key_env` to the environment variable containing that provider's credential. Every configured model must be exactly listed in `PADI_AI_APPROVED_FREE_MODELS` using comma-separated `provider:model-id` entries. This operator-maintained list blocks unapproved model IDs but is not a live price feed; verify free pricing, quotas, and terms with each provider and recheck regularly. Configure routing roles with `PADI_AI_PRIMARY_MODEL`, `PADI_AI_FAST_MODEL`, `PADI_AI_REASONING_MODEL`, and `PADI_AI_BACKUP_MODEL`. General text requests try the configured primary, backup, fast, then reasoning models after provider failures. With the active Groq primary/fast, OpenRouter backup, and Z.ai reasoning assignments, the effective sequence is Groq → OpenRouter → Z.ai for every task; task labels no longer pre-select Z.ai. Transient failures may retry the same model within its configured retry limit; other provider errors advance to the next model. Cancellation and local usage-ledger failures remain terminal. Live voice streaming remains restricted to configured Gemini/Groq streaming models; OpenRouter is not currently a supported voice-streaming fallback. The router applies shared PADI system instructions to all providers and skips retries against an HTTP 429-limited model. Callers should assign task labels through trusted Go logic, not accept model output as authorization. Requests can opt into JSON with `structured_output: true`; the router rejects non-JSON responses, but callers must still validate task-specific fields. The selected model must support JSON mode. Optional fields include `timeout_ms`, `retries` (0–2), and input/output cost per million tokens. Secrets are loaded only from the named environment variables and are not logged.
-
-For example, configure the ordered Groq → OpenRouter → Z.ai chain only with operator-verified free models:
-
-```sh
-export GROQ_API_KEY='your-secret'
-export OPENROUTER_API_KEY='your-secret'
 export ZAI_API_KEY='your-secret'
-export PADI_AI_APPROVED_FREE_MODELS='groq:your-evaluated-model-id,openrouter:provider/model-id-verified-free,zai:glm-4.7-flash'
-export PADI_AI_MODELS='[{"id":"main","provider":"groq","model":"your-evaluated-model-id","api_key_env":"GROQ_API_KEY"},{"id":"backup","provider":"openrouter","model":"provider/model-id-verified-free","api_key_env":"OPENROUTER_API_KEY"},{"id":"reasoning","provider":"zai","model":"glm-4.7-flash","api_key_env":"ZAI_API_KEY"}]'
-export PADI_AI_PRIMARY_MODEL='main'
-export PADI_AI_FAST_MODEL='main'
-export PADI_AI_BACKUP_MODEL='backup'
-export PADI_AI_REASONING_MODEL='reasoning'
+export GROQ_API_KEY='your-secret'
+export OPENROUTER_API_KEY='your-secret'
+export AGNES_API_KEY='your-secret'
+export PADI_AI_APPROVED_FREE_MODELS='zai:glm-4.7-flash,groq:openai/gpt-oss-20b,openrouter:nvidia/nemotron-3.5-lightning:free,agnes:agnes-3.0-flash'
+export PADI_AI_MODELS='[{"id":"zai-primary","provider":"zai","model":"glm-4.7-flash","api_key_env":"ZAI_API_KEY"},{"id":"groq-fast","provider":"groq","model":"openai/gpt-oss-20b","api_key_env":"GROQ_API_KEY"},{"id":"openrouter-backup","provider":"openrouter","model":"nvidia/nemotron-3.5-lightning:free","api_key_env":"OPENROUTER_API_KEY"},{"id":"agnes-fallback","provider":"agnes","model":"agnes-3.0-flash","api_key_env":"AGNES_API_KEY"}]'
+export PADI_AI_PRIMARY_MODEL='zai-primary'
+export PADI_AI_FAST_MODEL='groq-fast'
+export PADI_AI_BACKUP_MODEL='openrouter-backup'
+export PADI_AI_REASONING_MODEL='agnes-fallback'
 ```
 
-Replace example model IDs with exact IDs you have verified as free. The application cannot automatically verify live provider pricing or limits.
+Use `provider` values `zai`, `groq`, `openrouter`, and `agnes` for the current text route; the legacy `gemini` adapter remains supported by code but is intentionally not configured here. Providers use their standard API endpoint when `endpoint` is omitted. Z.ai currently accepts only `glm-4.7-flash` with `ZAI_API_KEY`, using `https://api.z.ai/api/paas/v4/chat/completions`. Every configured model must exactly match an operator-approved `provider:model-id` entry in `PADI_AI_APPROVED_FREE_MODELS`; this allowlist is not a live price feed, so verify pricing, quotas, and terms regularly. Configure `PADI_AI_PRIMARY_MODEL`, `PADI_AI_FAST_MODEL`, `PADI_AI_BACKUP_MODEL`, and `PADI_AI_REASONING_MODEL` as shown: all text tasks try primary → fast → backup → final fallback. In this plan those roles mean Z.ai → Groq → OpenRouter → Agnes; task labels and complexity do not change provider priority. The final fallback currently uses the legacy `REASONING_MODEL` setting name. Provider errors can retry the same model within its configured retry limit; HTTP 429 skips retries and advances immediately. Cancellation and local usage-ledger failures remain terminal. The router applies shared PADI system instructions to all providers. Callers should assign task labels through trusted Go logic, not accept model output as authorization. Requests can opt into JSON with `structured_output: true`; the router rejects non-JSON responses, but callers must still validate task-specific fields. The selected model must support JSON mode. Optional fields include `timeout_ms`, `retries` (0–2), and input/output cost per million tokens. Secrets are loaded only from the named environment variables and are not logged.
 
 The registry is loaded and validated at startup. The generation service is exposed to mobile chat only through the authenticated `/v1/chat` endpoint; the provider adapters are contract-tested with local HTTP test servers, but live provider quality, outage behavior against each vendor, and provider/model assignments still require evaluation with configured credentials.
 
@@ -122,30 +109,16 @@ The switch defaults to false and is rejected outside `development`. Set it to
 `false` and restart to restore PADI's normal caps against the preserved usage.
 The proposed three-hour work/rest schedule is not implemented.
 
-### Temporary development OTP bypass
+### Phone and password sign-in
 
-For local testing, set these values in `backend/.env`, then restart the backend:
-
-```sh
-PADI_ENV='development'
-PADI_DEV_BYPASS_OTP='true'
-```
-
-Registration and login return a real PostgreSQL session immediately, without
-sending an SMS or asking for a code. The app reads `GET /v1/auth/config` and
-labels this mode explicitly. Existing account eligibility, profile validation,
-rate limits, session expiry/revocation, and chat authorization still apply.
-No Termii credentials or auth pepper are needed in this mode. PostgreSQL and
-the existing migrations are still required.
-
-Phone ownership is not verified: use this only with development test accounts.
-The backend rejects bypass unless `PADI_ENV` is exactly `development`; the
-switch defaults to false. To restore OTP, set `PADI_DEV_BYPASS_OTP='false'`,
-configure the Termii credentials and auth pepper below, and restart the backend.
-
-### OTP-enabled sign-in
-
-The mobile chat uses the authenticated Go endpoints below. Registration requires a full name, date of birth, and E.164 phone number. Login and registration send a six-digit code through Termii; verification issues a 30-day bearer session. On iOS/Android, the session is stored with Expo SecureStore. Browser preview uses per-tab `sessionStorage`.
+The app has no OTP, SMS, or phone-verification integration. Users select a
+country dialing code, enter a local phone number, and create or sign in with a
+password. Registration also collects a full name and date of birth. The client
+combines the dialing code and local number into E.164 before calling the API.
+Passwords require at least 6 characters and can use up to 72 UTF-8 bytes.
+The backend stores bcrypt hashes. On iOS/Android,
+sessions are stored with Expo SecureStore. Browser preview uses per-tab
+`sessionStorage`.
 
 Apply migrations before starting the API:
 
@@ -154,49 +127,35 @@ cd backend
 DATABASE_URL='postgres://localhost:5432/padi?sslmode=disable' go run ./cmd/migrate
 ```
 
-Configure Termii's account-specific HTTPS base URL from its [developer dashboard](https://developers.termii.com/) and a backend-only HMAC pepper (generate a unique random value of at least 32 bytes; never use the example placeholder):
-
 ```sh
-export TERMI_API_KEY='your-termii-api-key'
-export TERMI_SENDER_ID='your-approved-sender-id'
-export TERMI_API_BASE_URL='https://api.ng.termii.com'
-export PADI_AUTH_PEPPER='replace-with-a-random-secret-at-least-32-bytes'
 export DATABASE_URL='postgres://localhost:5432/padi?sslmode=disable'
 export PADI_CORS_ORIGINS='http://localhost:8081'
 ```
 
-Configure the mobile app's public API address in `frontend/.env`. A physical phone must use a backend host reachable over the network; `localhost` on the phone means the phone itself. Set `PADI_CORS_ORIGINS` to the exact web-app origins needed. Do not put Termii credentials, the auth pepper, database credentials, or AI provider keys in the frontend.
+Configure the mobile app's public API address in `frontend/.env`. A physical
+phone must use a backend host reachable over the network; `localhost` on the
+phone means the phone itself. Set `PADI_CORS_ORIGINS` to the exact web-app
+origins needed. Keep database credentials and AI provider keys out of the
+frontend.
 
 Endpoints:
 
-- `POST /v1/auth/register` with `full_name`, `date_of_birth` (`YYYY-MM-DD`), and `phone_number` (E.164).
-- `POST /v1/auth/login` with `phone_number`.
-- `POST /v1/auth/verify` with `challenge_id` and the six-digit `code`; returns the bearer session.
+- `POST /v1/auth/register` with `full_name`, `date_of_birth` (`YYYY-MM-DD`), `phone_number` (E.164), and `password`; returns a bearer session.
+- `POST /v1/auth/login` with `phone_number` and `password`; invalid credentials use a generic response.
+- `POST /v1/auth/password` with `current_password` and `password`, authenticated by the current bearer session.
+- `POST /v1/auth/reset-password` accepts `phone_number`, `date_of_birth` and the new `password`. When both account details match, it updates the password, revokes the account’s sessions and returns 204.
 - `POST /v1/auth/logout` with `Authorization: Bearer <token>`.
 - `POST /v1/chat` with the bearer token and recent user/assistant `messages`; returns `reply`.
 
-Codes expire after five minutes, allow at most five guesses, and are stored only as peppered hashes. Challenge sends are limited per phone and source IP, and challenge records are purged after 24 hours. Sessions are revocable and expire after 30 days. The source IP is taken from the direct connection; do not trust arbitrary forwarded-IP headers. If deploying behind a proxy, configure the proxy and rate-limit boundary deliberately.
+Authentication attempts are limited to 10 per phone number and 30 per source IP
+per 15 minutes. Sessions are revocable and expire after 30 days. Existing
+accounts created before passwords can use the same recovery form to set their
+first password. The source IP is taken from
+the direct connection; do not trust arbitrary forwarded-IP headers. If
+deploying behind a proxy, configure the proxy and rate-limit boundary
+deliberately.
 
 The chat endpoint validates roles and payload size, rejects unauthenticated requests, and calls the Go AI router with provider-neutral PADI instructions, approved-model checks, fallback, and PostgreSQL usage limits. Follow-up context uses successful authenticated exchanges belonging to the same account and memory revision. Relevant explicitly approved, active memories may be included when account memory is enabled. Local greetings, simulated messages, unrelated data, and other device preferences are excluded. Conversation history remains on the phone; approved memory facts are stored separately in PostgreSQL. Submitted context is forwarded to the configured AI provider, as disclosed in the app.
-
-## Python Voice Engine
-
-`GET /v1/voice/config` reports available live recognition and audio-streaming
-locales. A connected phone opens `/v1/voice/listen` as a WebSocket. The first
-message authenticates the caller before Go connects to Python’s private listener.
-Audio belongs to one numbered turn at a time. Python returns partial transcripts
-and one final transcript per finished turn. Completed-file uploads use the
-existing authenticated `POST /v1/voice/transcribe` route.
-
-`POST /v1/chat` with voice delivery streams reply text. For Nigerian voices,
-`POST /v1/voice/speak` with `live` and `stream` enabled returns newline-delimited
-WAV packets followed by a completion record. Go validates each packet and applies
-the existing speech usage ledger. The regular JSON speech endpoint and public
-fixed-text previews remain available.
-
-The local engine needs the private service token, installed models and a configured
-streaming chat provider. See [speech setup](../services/voice/README.md) and
-[voice timing and verification](../docs/live-voice-conversation.md).
 
 ## Health endpoint
 
@@ -232,7 +191,7 @@ go test ./...
 go vet ./...
 ```
 
-Tests cover AI model configuration, routing, fallback, circuit breaking, telemetry, provider adapter request/response contracts, phone-authentication challenge/session logic, protected chat authorization and validation, profile validation, health and readiness responses, unavailable database behavior, unsupported methods, unknown routes, embedded migration ordering, database connection-string validation, and environment-based configuration. PostgreSQL authentication/usage integration tests run only when `PADI_TEST_DATABASE_URL` points to a disposable database.
+Tests cover AI model configuration, routing, fallback, circuit breaking, telemetry, provider adapter request/response contracts, password authentication/session logic, protected chat authorization and validation, profile validation, health and readiness responses, unavailable database behavior, unsupported methods, unknown routes, embedded migration ordering, database connection-string validation, and environment-based configuration. PostgreSQL authentication/usage integration tests run only when `PADI_TEST_DATABASE_URL` points to a disposable database.
 
 To opt into the PostgreSQL connection integration test, point `PADI_TEST_DATABASE_URL` only at a disposable test database:
 
@@ -248,9 +207,12 @@ The test skips when this dedicated variable is absent; it never uses `DATABASE_U
 - `cmd/migrate/main.go`: explicit PostgreSQL schema migration command.
 - `internal/config/`: reads `PADI_HTTP_ADDR` and optional `DATABASE_URL` (`PADI_DATABASE_URL` legacy alias).
 - `internal/ai/`: provider-neutral request/response types, model registry, task routing, resilience controls, telemetry, and provider adapters.
-- `internal/auth/`: phone OTP and Termii SMS client, challenge/session service, profile validation.
+- `internal/auth/`: phone/password accounts, session service, password policy, profile validation.
 - `internal/database/`: PostgreSQL connection pool, auth/session and AI usage stores, and explicit migrations. Startup does not apply schema changes; run `go run ./cmd/migrate` explicitly.
 - `internal/httpapi/`: health/readiness, phone-authentication, protected chat, CORS allowlist, and handler tests.
 - `go.mod`: standalone backend module.
 
-Phone OTP, Termii delivery, revocable PostgreSQL sessions, and authenticated AI chat endpoints are implemented. OTP-enabled sign-in requires database migrations, Termii credentials and the account-specific HTTPS base URL, the auth pepper, an exact web-origin allowlist where needed, and AI provider configuration. Development OTP bypass skips the SMS requirements. All four providers returned live greetings with checked free-model configuration; complex-task suitability and ongoing vendor pricing still need evaluation. Live SMS delivery and complete mobile sign-in/chat remain unverified. The Python Voice Engine is connected and its browser flow is tested; native compilation/device verification remains pending. Chat history stays local; PostgreSQL conversation persistence and the other Python engines remain planned.
+Phone/password authentication, password recovery, revocable PostgreSQL sessions,
+and authenticated AI chat endpoints are implemented. Apply the account
+migrations before starting the API. The chat API supports written replies in
+JSON and server-sent events. Chat history stays local.

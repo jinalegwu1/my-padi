@@ -6,23 +6,6 @@ import (
 	"strconv"
 )
 
-// DevelopmentOTPBypass requires an explicit development environment. OTP stays
-// enabled when the switch is absent or false.
-func DevelopmentOTPBypass() (bool, error) {
-	raw := os.Getenv("PADI_DEV_BYPASS_OTP")
-	if raw == "" {
-		return false, nil
-	}
-	enabled, err := strconv.ParseBool(raw)
-	if err != nil {
-		return false, errors.New("PADI_DEV_BYPASS_OTP must be true or false")
-	}
-	if enabled && os.Getenv("PADI_ENV") != "development" {
-		return false, errors.New("OTP bypass requires PADI_ENV=development")
-	}
-	return enabled, nil
-}
-
 // DevelopmentAIUsageBypass disables PADI-side caps only in explicit development
 // environments. Provider limits and PostgreSQL usage recording still apply.
 func DevelopmentAIUsageBypass() (bool, error) {

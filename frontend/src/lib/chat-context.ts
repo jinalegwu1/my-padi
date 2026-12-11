@@ -12,11 +12,9 @@ export function chatContext(messages: Message[], userID: string) {
     .filter((message) => message.backendChat && message.backendUserID === userID && !message.pending)
     .slice(-19);
   const memoryRevision = recent.at(-1)?.memoryRevision ?? 0;
-  const eligible=recent.filter(message=>(message.memoryRevision??0)===memoryRevision);
-  const lastReply=eligible.filter(message=>message.role==='padi').at(-1);
+  const eligible = recent.filter(message => (message.memoryRevision ?? 0) === memoryRevision);
   return {
     memoryRevision,
-    ...(lastReply?.voiceInterrupted?{voiceContext:{interrupted_reply:lastReply.text,spoken_prefix:lastReply.voiceSpokenText??''}}:{}),
     messages: eligible.flatMap(message => {
       const turn = { role: message.role === 'padi' ? 'assistant' as const : 'user' as const, content: message.text };
       // Restore the invisible greeting request so the first actual gist can

@@ -1,26 +1,26 @@
 /** Existing authenticated HTTP transport is supplied by the app. */
 function createConversationAPI(API_URL, APIError, requestJSON) {
-  function sendChat(token, messages, memoryRevision = 0, signal, delivery = 'text', voiceContext, languageCode, greeting = false) {
-    return requestJSON('/v1/chat', {
+  function chatBody(messages, memoryRevision, greetingLanguage) {
+    return {
       messages,
       memory_revision: memoryRevision,
-      delivery,
-      voice_context: voiceContext,
-      ...(greeting ? {
-        greeting: true
-      } : {}),
-      ...(languageCode && (greeting || delivery === 'voice' && voiceLanguageSupported) ? {
-        language: languageCode
-      } : {})
-    }, {
+      delivery: 'text',
+      ...(greetingLanguage !== undefined && { greeting: true }),
+      ...(greetingLanguage && { language: greetingLanguage }),
+    };
+  }
+
+  function sendChat(token, messages, memoryRevision = 0, signal, greetingLanguage) {
+    return requestJSON('/v1/chat', chatBody(messages, memoryRevision, greetingLanguage), {
       token,
       timeoutMs: 155_000,
-      signal
+      signal,
     });
   }
+
   /** @param {(delta: string) => void} onText
    * @returns {Promise<{reply: string, memory_revision: number}>} */
-  function streamChat(token, messages, memoryRevision, signal, onText, voiceContext, languageCode = 'en-NG', greeting = false, delivery = 'voice') {
+  function streamChat(token, messages, memoryRevision, signal, onText, greetingLanguage) {
     return new Promise((resolve, reject) => {
       if (!API_URL) {
         reject(new Error('The PADI backend address is not configured in this app build.'));
@@ -152,154 +152,13 @@ function createConversationAPI(API_URL, APIError, requestJSON) {
         once: true
       });
       try {
-        xhr.send(JSON.stringify({
-          messages,
-          memory_revision: memoryRevision,
-          delivery,
-          stream: true,
-          voice_context: voiceContext,
-          ...(greeting ? {
-            greeting: true
-          } : {}),
-          ...(languageCode && (greeting || delivery === 'voice' && voiceLanguageSupported) ? {
-            language: languageCode
-          } : {})
-        }));
+        xhr.send(JSON.stringify({ ...chatBody(messages, memoryRevision, greetingLanguage), stream: true }));
       } catch (error) {
-        finish(error instanceof Error ? error : new Error('The live voice request could not be sent.'));
+        finish(error instanceof Error ? error : new Error('The chat request could not be sent.'));
       }
     });
   }
-  const streamVoiceChat = streamChat;
-  let liveSpeechSupported = false;
-  let voiceLanguageSupported = false;
-
-  /** XHR progress is available in Expo native and web, including while the
-   * response is still arriving. Only complete newline-delimited packets play. */
-  function streamSpeechAudio(token, text, style, rate, language, signal, onChunk) {
-    return new Promise((resolve, reject) => {
-      if (signal.aborted) {
-        reject(new Error('Speech cancelled.'));
-        return;
-      }
-      const xhr = new XMLHttpRequest();
-      let offset = 0;
-      let done = false;
-      let chunks = 0;
-      const abort = () => xhr.abort();
-      const finish = error => {
-        signal.removeEventListener('abort', abort);
-        xhr.onload = xhr.onprogress = xhr.onabort = xhr.onerror = xhr.ontimeout = null;
-        if (error) reject(error);else resolve();
-      };
-      const read = () => {
-        if (xhr.status !== 200 || signal.aborted) return;
-        const raw = xhr.responseText;
-        let end = raw.indexOf('\n', offset);
-        while (end >= 0) {
-          const event = JSON.parse(raw.slice(offset, end));
-          offset = end + 1;
-          if (done) throw new Error('Unexpected audio after speech ended.');
-          if (event.done === true && chunks) done = true;else if (typeof event.audio_base64 === 'string' && event.mime_type === 'audio/wav') {
-            chunks++;
-            onChunk(event.audio_base64);
-          } else throw new Error('Invalid speech audio.');
-          end = raw.indexOf('\n', offset);
-        }
-      };
-      xhr.onprogress = () => {
-        try {
-          read();
-        } catch {
-          finish(new Error('PADI’s speech was interrupted.'));
-          xhr.abort();
-        }
-      };
-      xhr.onload = () => {
-        try {
-          if (xhr.status !== 200) throw new APIError('PADI’s voice could not play this reply.', xhr.status, 'speech_unavailable');
-          read();
-          if (!done) throw new Error('PADI’s speech ended early.');
-          finish();
-        } catch (error) {
-          finish(error instanceof Error ? error : new Error('Invalid speech response.'));
-        }
-      };
-      xhr.onabort = () => finish(new Error('Speech cancelled.'));
-      xhr.onerror = xhr.ontimeout = () => finish(new Error('Could not receive PADI’s voice.'));
-      xhr.open('POST', API_URL + '/v1/voice/speak');
-      xhr.timeout = 65000;
-      xhr.setRequestHeader('Authorization', 'Bearer ' + token);
-      xhr.setRequestHeader('Content-Type', 'application/json');
-      signal.addEventListener('abort', abort, {
-        once: true
-      });
-      xhr.send(JSON.stringify({
-        text,
-        style,
-        rate,
-        language,
-        live: true,
-        stream: true
-      }));
-    });
-  }
-  async function getVoiceConfiguration(signal) {
-    const result = await requestJSON('/v1/voice/config', undefined, {
-      method: 'GET',
-      signal
-    });
-    if (typeof result?.enabled !== 'boolean' || result.max_seconds !== 60) throw new Error('PADI returned invalid voice settings.');
-    liveSpeechSupported = result.live_speech === true;
-    voiceLanguageSupported = result.language_selection === true;
-    return result;
-  }
-  async function synthesiseSpeech(token, text, style, rate, signal, languageCode = 'en-NG', live = false, groqOnly = false) {
-    const result = await requestJSON('/v1/voice/speak', {
-      text,
-      style,
-      rate,
-      language: languageCode,
-      ...(live && liveSpeechSupported ? {
-        live: true
-      } : {}),
-      ...(groqOnly ? {
-        groq_only: true
-      } : {})
-    }, {
-      token,
-      signal,
-      timeoutMs: 65_000
-    });
-    if (result?.mime_type !== 'audio/wav' || typeof result.audio_base64 !== 'string' || !result.audio_base64 || result.audio_base64.length > 12 * 1024 * 1024) throw new Error('PADI returned invalid speech audio.');
-    return result;
-  }
-  async function fetchVoiceSample(kind, style, languageCode, rate, signal) {
-    const language = languageCode === 'pcm-NG' ? 'pcm-NG' : languageCode.toLowerCase().startsWith('fr') ? 'fr' : 'en-NG';
-    const pace = rate < 0.95 ? 0.85 : rate > 1.05 ? 1.15 : 1;
-    const query = kind === 'welcome' ? `style=${encodeURIComponent(style)}&language=${language}` : kind === 'call' ? `style=${encodeURIComponent(style)}&language=${encodeURIComponent(languageCode)}&rate=${pace}` : `style=${encodeURIComponent(style)}&rate=${pace}${voiceLanguageSupported ? `&language=${encodeURIComponent(languageCode)}` : ''}`;
-    const result = await requestJSON(`/v1/voice/${kind}?${query}`, undefined, {
-      method: 'GET',
-      signal,
-      timeoutMs: 65_000
-    });
-    if (result?.mime_type !== 'audio/wav' || typeof result.audio_base64 !== 'string' || !result.audio_base64 || result.audio_base64.length > 12 * 1024 * 1024) throw new Error('PADI returned invalid natural speech audio.');
-    if (kind === 'call' && (typeof result.text !== 'string' || !result.text.trim())) throw new Error('PADI’s live greeting could not load.');
-    return result;
-  }
-  async function transcribeAudio(token, audio, signal, languageCode) {
-    const query = voiceLanguageSupported && languageCode ? `?language=${encodeURIComponent(languageCode)}` : '';
-    const result = await requestJSON(`/v1/voice/transcribe${query}`, audio, {
-      token,
-      multipart: true,
-      timeoutMs: 200_000,
-      signal
-    });
-    if (typeof result?.text !== 'string' || !result.text.trim()) throw new Error('PADI could not hear clear speech. Please try again.');
-    return result.text.trim();
-  }
-
-  return { sendChat, streamChat, streamVoiceChat, streamSpeechAudio, getVoiceConfiguration, synthesiseSpeech, fetchVoiceSample, transcribeAudio };
+  return { sendChat, streamChat };
 }
 
 module.exports = { createConversationAPI };

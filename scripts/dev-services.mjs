@@ -30,17 +30,18 @@ export async function runningFrontend(port, projectRoot, request = fetch) {
   throw new Error(`Port ${port} is occupied by another or unidentified project. Stop that server, or set PADI_FRONTEND_PORT in backend/.env and restart PADI. Do not accept an unconfigured Expo fallback port.`);
 }
 
-/** A healthy reused API can still reject the actual web origin. Check both
- * the auth GET and its preflight because requestJSON sends Content-Type. */
+/** Check the browser origin on both the chat preflight and a public API response. */
 export async function verifyBrowserAccess(apiAddress, origins, request = fetch) {
   for (const origin of origins) {
     for (const method of ['OPTIONS', 'GET']) {
-      const response = await request(`${apiAddress}/v1/auth/config`, {
+      const path = method === 'OPTIONS' ? '/v1/chat' : '/health';
+      const response = await request(`${apiAddress}${path}`, {
         method,
         headers: {
           Origin: origin,
           ...(method === 'OPTIONS' ? {
-            'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'content-type',
+            'Access-Control-Request-Method': 'POST',
+            'Access-Control-Request-Headers': 'authorization, content-type',
           } : {}),
         },
         signal: AbortSignal.timeout(5000), redirect: 'error',
@@ -48,8 +49,11 @@ export async function verifyBrowserAccess(apiAddress, origins, request = fetch) 
       if (!response.ok || response.headers.get('access-control-allow-origin') !== origin) {
         throw new Error(`The running API does not allow browser requests from ${origin}. Restart the backend with npm run dev after setting PADI_FRONTEND_PORT; changes to backend/.env do not update an already running API.`);
       }
-      if (method === 'GET' && typeof (await response.json()).otp_required !== 'boolean') {
-        throw new Error('The running API returned invalid sign-in settings. Restart the PADI backend before opening the app.');
+      if (method === 'GET') {
+        const health = await response.json();
+        if (health?.service !== 'padi-api' || health.status !== 'ok') {
+          throw new Error('The running server returned an invalid PADI health response. Restart the PADI backend before opening the app.');
+        }
       }
     }
   }

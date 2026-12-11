@@ -12,8 +12,7 @@ import (
 	"strings"
 )
 
-// Stream requests conversational TEXT only. Speech generation is never sent
-// to this adapter; the frontend's existing TTS queue consumes these deltas.
+// Stream requests text deltas from Gemini.
 func (provider geminiProvider) Stream(ctx context.Context, model ModelConfig, request Request, onDelta func(string) error) (Response, error) {
 	key, err := apiKey(model)
 	if err != nil {

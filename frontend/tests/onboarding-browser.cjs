@@ -1,12 +1,10 @@
 // Run against an Expo web build. Use Chromium's permission controls and fixture weather/chat replies.
 const assert = require('node:assert/strict');
-const { mkdirSync, readFileSync } = require('node:fs');
-const { join } = require('node:path');
+const { mkdirSync } = require('node:fs');
 const { chromium } = require('playwright-core');
 
-const frontend = process.env.PADI_VOICE_FRONTEND_URL || 'http://localhost:8081';
+const frontend = process.env.PADI_FRONTEND_URL || 'http://localhost:8081';
 const screenshots = process.env.PADI_ONBOARDING_SCREENSHOTS;
-const sample = readFileSync(join(__dirname, 'fixtures/please-continue.wav')).toString('base64');
 
 async function check(browser, { viewport, outcome, signedIn }) {
   const context = await browser.newContext({
@@ -15,22 +13,13 @@ async function check(browser, { viewport, outcome, signedIn }) {
     geolocation: { latitude: 6.52, longitude: 3.38 },
   });
   try {
-    await context.grantPermissions(outcome === 'allow' ? ['geolocation', 'microphone'] : [], { origin: frontend });
+    await context.grantPermissions(outcome === 'allow' ? ['geolocation'] : [], { origin: frontend });
     await context.addInitScript(signedIn => {
       if (signedIn) sessionStorage.setItem('padi.auth.session.v1', JSON.stringify({
         token: 'onboarding-browser-fixture', expires_at: new Date(Date.now() + 3600000).toISOString(),
         user: { id: 'browser-user', full_name: 'Browser User' },
       }));
       window.locationRequests = 0;
-      window.audioStarts = 0;
-      window.micRequests = 0;
-      const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-      navigator.mediaDevices.getUserMedia = (...args) => { window.micRequests++; return capture(...args); };
-      const start = AudioBufferSourceNode.prototype.start;
-      AudioBufferSourceNode.prototype.start = function (...args) {
-        window.audioStarts++;
-        return start.apply(this, args);
-      };
       const getPosition = navigator.geolocation.getCurrentPosition.bind(navigator.geolocation);
       Object.defineProperty(navigator.geolocation, 'getCurrentPosition', {
         value(...args) {
@@ -40,18 +29,14 @@ async function check(browser, { viewport, outcome, signedIn }) {
       });
     }, signedIn);
     const page = await context.newPage();
+    const thread = page.getByLabel('Conversation messages');
     const errors = [];
-    const speechRequests = [];
     page.on('pageerror', error => errors.push(error.message));
-    page.on('request', request => {
-      if (request.url().includes('/v1/voice/')) speechRequests.push(request.url());
+    let country = '';
+    await page.route('**/v1/account/country', route => {
+      if (route.request().method() === 'PATCH') country = route.request().postDataJSON().country_code;
+      return route.fulfill({ json: { country_code: country } });
     });
-    await page.route('**/v1/voice/config', route => route.fulfill({ json: {
-      enabled: true, max_seconds: 60, local_transcription: true, transcription_ready: true,
-      natural_speech: true, live_speech: true, voice_text_streaming: true,
-      local_speech: true, speech_languages: ['en-NG'],
-    } }));
-    await page.route('**/v1/voice/speak', route => route.fulfill({ json: { audio_base64: sample, mime_type: 'audio/wav' } }));
     const openings = [];
     await page.route('**/v1/chat', route => {
       const request = route.request().postDataJSON();
@@ -75,21 +60,12 @@ async function check(browser, { viewport, outcome, signedIn }) {
     await page.waitForURL('**/onboarding/welcome');
     const start = page.getByRole('button', { name: 'Get Started', exact: true });
     await start.waitFor();
-    assert.equal(await page.getByRole('button').count(), 1);
-    assert.equal(await page.getByRole('link').count(), 0);
-    const lighting = page.locator('img[src*="gold-knot-light"]').locator('..');
-    if (outcome === 'later') {
-      assert.equal(await lighting.evaluate(el => getComputedStyle(el).opacity), '0');
-    } else {
-      await page.waitForFunction(() => {
-        const layer = document.querySelector('img[src*="gold-knot-light"]')?.parentElement;
-        return layer && Number(getComputedStyle(layer).opacity) > 0.05;
-      });
-    }
+    await page.getByRole('heading', { name: 'Your everyday companion' }).waitFor();
+    assert.equal(await page.getByRole('img', { name: 'PADI in a patterned headwrap' }).count(), viewport.width > 355 ? 1 : 0);
     await capture('welcome');
     await start.click();
     await page.waitForURL('**/onboarding/country');
-    await page.getByRole('heading', { name: 'Select your country' }).waitFor();
+    await page.getByRole('heading', { name: 'Select your country', exact: true }).waitFor();
     await capture('country');
     const search = page.getByRole('textbox', { name: 'Search countries' });
     await search.fill('no matching country');
@@ -98,23 +74,55 @@ async function check(browser, { viewport, outcome, signedIn }) {
     await search.fill('niger');
     const nigeria = page.getByRole('button', { name: 'Nigeria', exact: true });
     assert.match(await nigeria.innerText(), /🇳🇬/);
-    assert.deepEqual(speechRequests, []);
-    assert.equal(await page.evaluate(() => window.micRequests + window.audioStarts), 0);
     await nigeria.click();
-    await page.waitForURL('**/chat');
+    if (signedIn) {
+      await page.waitForURL('**/chat');
+      await thread.getByText('My padi, welcome!', { exact: true }).waitFor();
+      assert.equal(openings.length, 1);
+      assert.equal(openings[0].delivery, 'text');
+    } else {
+      await page.waitForURL(url => url.pathname === '/auth');
+      await page.getByText('Welcome back', { exact: true }).waitFor();
+      const submitted = [];
+      await page.route('**/v1/auth/login', route => {
+        submitted.push(route.request().postDataJSON());
+        return route.fulfill({ status: 401, json: { error: 'invalid_credentials', message: 'The phone number or password is incorrect.' } });
+      });
+      await page.getByLabel('Phone number', { exact: true }).fill('08012345678');
+      const password = page.getByLabel('Password', { exact: true });
+      const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
+      await password.fill('abcde');
+      await signIn.click();
+      await page.getByText('Use a password with at least 6 characters.').waitFor();
+      assert.equal(submitted.length, 0);
+      await password.fill('padi06');
+      await signIn.click();
+      await page.getByText('The phone number or password is incorrect.').waitFor();
+      assert.deepEqual(submitted, [{ phone_number: '+2348012345678', password: 'padi06' }]);
+      await page.getByRole('button', { name: 'Forgot password?' }).click();
+      await page.getByRole('heading', { name: 'Reset your password' }).waitFor();
+      await page.getByLabel('Phone number', { exact: true }).fill('+234 801 234 5678');
+      await page.getByLabel('Date of birth', { exact: true }).fill('1990-01-02');
+      await page.getByLabel('New password', { exact: true }).fill('reset6');
+      await page.getByLabel('Confirm password', { exact: true }).fill('reset6');
+      const reset = page.getByRole('button', { name: 'Reset password', exact: true });
+      let resetBody;
+      await page.route('**/v1/auth/reset-password', route => {
+        assert.equal(route.request().headers().authorization, undefined);
+        resetBody = route.request().postDataJSON();
+        return route.fulfill({ status: 204 });
+      });
+      await reset.click();
+      await page.getByText('Your password has been reset. Sign in with your new password.').waitFor();
+      assert.deepEqual(resetBody, { phone_number: '+2348012345678', date_of_birth: '1990-01-02', password: 'reset6' });
+      assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), '');
+      await page.goto(frontend + '/chat');
+    }
     const toggle = page.getByRole('button', { name: 'Use my location' });
     await toggle.waitFor();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem('app:v1:preferences')));
     assert.equal(prefs.countryCode, 'NG');
-    assert.equal(prefs.onboarded, true);
-    if (signedIn) {
-      await page.getByRole('button', { name: 'Switch to text' }).waitFor();
-      await page.waitForFunction(() => window.audioStarts > 0);
-      assert.equal(await page.evaluate(() => window.micRequests), 1);
-      assert.equal(openings.length, 1);
-      assert.equal(openings[0].stream, true);
-    }
     await toggle.click();
     assert.equal(await page.evaluate(() => window.locationRequests), 0);
     await capture('chat-location');
@@ -128,22 +136,18 @@ async function check(browser, { viewport, outcome, signedIn }) {
     }
     await toggle.waitFor({ state: 'hidden' });
     if (signedIn) {
-      if (outcome === 'allow') await page.getByRole('button', { name: /portrait, PADI listening$/ }).waitFor();
-      else await page.getByRole('alert').first().waitFor();
-      await page.getByRole('button', { name: 'Switch to text' }).click();
-      await page.getByText('My padi, welcome!', { exact: true }).waitFor();
+      await thread.getByText('My padi, welcome!', { exact: true }).waitFor();
       await page.locator('textarea').fill('What about the plantain?');
       await page.locator('textarea').press('Enter');
-      await page.getByText('The cook has a point.', { exact: true }).waitFor();
+      await thread.getByText('The cook has a point.', { exact: true }).waitFor();
     } else {
-      await page.getByRole('button', { name: 'Continue with phone' }).waitFor();
+      await page.getByRole('button', { name: 'Continue to sign in' }).waitFor();
     }
-    await page.goto(frontend);
-    await page.waitForURL('**/chat');
-    await page.getByRole('button', {name: signedIn ? 'Switch to text' : 'Continue with phone'}).waitFor();
+    await page.reload();
+    if (signedIn) await page.locator('textarea').waitFor();
+    else await page.getByRole('button', { name: 'Continue to sign in' }).waitFor();
     assert.equal(await toggle.count(), 0);
     assert.equal(await page.evaluate(() => window.locationRequests), 0);
-    if (!signedIn) assert.deepEqual(speechRequests, []);
     assert.deepEqual(errors, []);
     console.log('PASS', viewport.width, 'px, location:', outcome, 'signed in:', signedIn);
   } finally { await context.close(); }
@@ -152,8 +156,8 @@ async function check(browser, { viewport, outcome, signedIn }) {
 (async () => {
   if (screenshots) mkdirSync(screenshots, { recursive: true });
   const browser = await chromium.launch({
-    ...(process.env.PADI_VOICE_BROWSER_EXECUTABLE ? { executablePath: process.env.PADI_VOICE_BROWSER_EXECUTABLE } : { channel: 'chrome' }),
-    headless: true, args: ['--use-fake-device-for-media-stream'],
+    ...(process.env.PADI_BROWSER_EXECUTABLE ? { executablePath: process.env.PADI_BROWSER_EXECUTABLE } : { channel: 'chrome' }),
+    headless: true,
   });
   try {
     await check(browser, { viewport: { width: 390, height: 844 }, outcome: 'deny', signedIn: true });

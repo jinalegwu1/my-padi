@@ -14,14 +14,10 @@ export class APIError extends Error {
   }
 }
 
-type ChallengeResponse =
-  | { challenge_id: string; message: string; session?: never }
-  | { session: AppSession; message: string; challenge_id?: never };
-
 async function requestJSON<T>(
   path: string,
   body: unknown,
-  options: { token?: string; timeoutMs?: number; method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; signal?: AbortSignal; multipart?: boolean } = {},
+  options: { token?: string; timeoutMs?: number; method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; signal?: AbortSignal } = {},
 ): Promise<T> {
   if (!API_URL) {
     throw new Error('The PADI backend address is not configured in this app build.');
@@ -35,10 +31,10 @@ async function requestJSON<T>(
     const response = await fetch(`${API_URL}${path}`, {
       method: options.method ?? 'POST',
       headers: {
-        ...(!options.multipart ? { 'Content-Type': 'application/json' } : {}),
+        'Content-Type': 'application/json',
         ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
       },
-      body: options.multipart ? body as FormData : JSON.stringify(body),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
     if (response.status === 204) return undefined as T;
@@ -74,28 +70,45 @@ async function requestJSON<T>(
   }
 }
 
-export async function getAuthConfiguration(): Promise<{ otp_required: boolean }> {
-  const config = await requestJSON<{ otp_required: unknown }>('/v1/auth/config', undefined, { method: 'GET' });
-  if (typeof config?.otp_required !== 'boolean') {
-    throw new Error('PADI could not load the sign-in settings. Please try again.');
-  }
-  return { otp_required: config.otp_required };
-}
+export const MIN_PASSWORD_LENGTH = 6;
 
-export function requestRegistration(input: {
+export function registerAccount(input: {
   full_name: string;
   date_of_birth: string;
   phone_number: string;
-}): Promise<ChallengeResponse> {
+  password: string;
+}): Promise<AppSession> {
   return requestJSON('/v1/auth/register', input);
 }
 
-export function requestLogin(phone_number: string): Promise<ChallengeResponse> {
-  return requestJSON('/v1/auth/login', { phone_number });
+export function loginAccount(phone_number: string, password: string): Promise<AppSession> {
+  return requestJSON('/v1/auth/login', { phone_number, password });
 }
 
-export function verifyCode(challenge_id: string, code: string): Promise<AppSession> {
-  return requestJSON('/v1/auth/verify', { challenge_id, code });
+export function recoverAccount(input: {
+  phone_number: string;
+  date_of_birth: string;
+  password: string;
+}): Promise<void> {
+  return requestJSON('/v1/auth/reset-password', input);
+}
+
+export async function isSessionRevoked(token: string): Promise<boolean> {
+  try {
+    await requestJSON('/v1/account/country', undefined, { method: 'GET', token });
+    return false;
+  } catch (error) {
+    if (error instanceof APIError && error.status === 401) return true;
+    throw error;
+  }
+}
+
+export function updateAccountPassword(
+  token: string,
+  current_password: string,
+  password: string,
+): Promise<void> {
+  return requestJSON('/v1/auth/password', { current_password, password }, { token }).then(() => undefined);
 }
 
 export function revokeSession(token: string): Promise<void> {
@@ -165,76 +178,7 @@ export async function updateCheckInPreferences(token: string, patch: CheckInPref
   return checkInPreferences(await requestJSON('/v1/check-ins/preferences', patch, { token, method: 'PATCH' }));
 }
 
-export type VoiceConfiguration = { live_recognition_languages?: string[]; streaming_speech_languages?: string[]; local_speech?: boolean; speech_languages?: string[]; voice_text_streaming?: boolean; enabled: boolean; max_seconds: number; natural_speech?: boolean; live_speech?: boolean; language_selection?: boolean; local_transcription?: boolean; transcription_ready?: boolean; transcription_error?: string; transcription_model?: string; groq_conversation?: boolean; groq_live_speech?: boolean };
-
-export const {
-  sendChat, streamChat, streamVoiceChat, streamSpeechAudio, getVoiceConfiguration,
-  synthesiseSpeech, fetchVoiceSample, transcribeAudio,
-} = createConversationAPI(API_URL, APIError, requestJSON);
-
-export type TranscriptResult = {
-  text: string; user_id: string; request_id: string; language: string; language_probability: number; language_detected: boolean; model: string;
-  duration_seconds: number; audio_bytes: number; decoded_pcm_bytes: number; codec: string; container: string;
-  sample_rate: number; channels: number; decode_ms: number; prepare_ms: number; transcription_ms: number; processing_ms: number; service_ms: number;
-};
-
-function transcriptResponse(value: unknown): TranscriptResult {
-  const result = value as TranscriptResult;
-  if (!result || typeof result.text !== 'string' || !result.text.trim() || result.text.length > 8192 ||
-      typeof result.user_id !== 'string' || !result.user_id || !/^[a-f0-9]{32}$/.test(result.request_id) ||
-      typeof result.language !== 'string' || !/^[a-z]{2,3}$/.test(result.language) || typeof result.language_detected !== 'boolean' ||
-      typeof result.model !== 'string' || !result.model || result.model.length > 128 || result.sample_rate !== 16000 || result.channels !== 1 ||
-      !['opus', 'aac', 'pcm_s16le'].includes(result.codec) || !['webm', 'mp4', 'wav'].includes(result.container)) throw new Error('PADI returned an invalid transcription response.');
-  for (const field of ['duration_seconds', 'audio_bytes', 'decoded_pcm_bytes', 'decode_ms', 'prepare_ms', 'transcription_ms', 'processing_ms', 'service_ms', 'language_probability'] as const) {
-    if (!Number.isFinite(result[field]) || result[field] < 0) throw new Error('PADI returned invalid speech measurements.');
-  }
-  if (!Number.isSafeInteger(result.audio_bytes) || result.audio_bytes < 12 || result.audio_bytes > 8 * 1024 * 1024 ||
-      !Number.isSafeInteger(result.decoded_pcm_bytes) || result.decoded_pcm_bytes < 2 || result.decoded_pcm_bytes > 1923200 || result.decoded_pcm_bytes % 2 ||
-      Math.abs(result.decoded_pcm_bytes / 32000 - result.duration_seconds) > .001 || result.duration_seconds <= 0 || result.duration_seconds > 60.1 || result.language_probability > 1) throw new Error('PADI returned invalid speech measurements.');
-  for (const field of ['decode_ms', 'prepare_ms', 'transcription_ms', 'processing_ms', 'service_ms'] as const) {
-    if (result[field] > 200_000) throw new Error('PADI returned invalid speech measurements.');
-  }
-  return result;
-}
-
-/** Upload progress is measured by XHR; credentials and multipart boundaries are
- * handled separately so neither audio nor private text enters application logs. */
-export function transcribeRecording(token: string, form: FormData, language: string, signal: AbortSignal,
-  progress: (percent: number, uploaded: boolean) => void): Promise<TranscriptResult> {
-  return new Promise((resolve, reject) => {
-    if (!API_URL) { reject(new Error('The PADI backend address is not configured.')); return; }
-    if (signal.aborted) { reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' })); return; }
-    const xhr = new XMLHttpRequest();
-    let settled = false;
-    const abort = () => xhr.abort();
-    const finish = (error?: Error, result?: TranscriptResult) => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener('abort', abort);
-      xhr.onload = xhr.onerror = xhr.ontimeout = xhr.onabort = null;
-      xhr.upload.onprogress = xhr.upload.onload = null;
-      if (error) reject(error); else resolve(result!);
-    };
-    xhr.open('POST', `${API_URL}/v1/voice/transcribe?language=${encodeURIComponent(language)}`);
-    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-    xhr.timeout = 200_000;
-    xhr.upload.onprogress = event => { if (!settled && !signal.aborted) progress(event.lengthComputable && event.total > 0 ? Math.max(0, Math.min(100, event.loaded / event.total * 100)) : 0, false); };
-    xhr.upload.onload = () => { if (!settled && !signal.aborted) progress(100, true); };
-    xhr.onabort = () => finish(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
-    xhr.onerror = () => finish(new Error('The recording could not upload. Check your connection and try again.'));
-    xhr.ontimeout = () => finish(new Error('Speech processing timed out. Try a shorter recording.'));
-    xhr.onload = () => {
-      try {
-        if (xhr.responseText.length > 64 * 1024) throw new Error('PADI returned an invalid speech response.');
-        const body = JSON.parse(xhr.responseText);
-        if (xhr.status < 200 || xhr.status >= 300) throw new APIError(typeof body.message === 'string' ? body.message : 'Speech processing failed.', xhr.status, typeof body.error === 'string' ? body.error : 'transcription_failed');
-        finish(undefined, transcriptResponse(body));
-      } catch (error) { finish(error instanceof SyntaxError ? new Error('The speech service returned an invalid response. Please try again.') : error instanceof Error ? error : new Error('Invalid speech response.')); }
-    };
-    signal.addEventListener('abort', abort, { once: true });
-    try { xhr.send(form); } catch (error) { finish(error instanceof Error ? error : new Error('The recording could not upload.')); }
-  });
-}
+export const { sendChat, streamChat } = createConversationAPI(API_URL, APIError, requestJSON);
 
 const memoryCategories: MemoryCategory[] = ['name', 'interests', 'relationships', 'preferences', 'plans'];
 

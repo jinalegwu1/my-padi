@@ -2,28 +2,34 @@ package auth
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"math/big"
-	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 const (
-	challengeLifetime = 5 * time.Minute
-	sessionLifetime   = 30 * 24 * time.Hour
+	sessionLifetime  = 30 * 24 * time.Hour
+	minPasswordRunes = 6
+	maxPasswordBytes = 72
+	passwordHashCost = 12
 )
 
 var (
-	ErrRateLimited      = errors.New("authentication request rate limit reached")
-	ErrInvalidChallenge = errors.New("invalid or expired verification code")
-	ErrUnauthenticated  = errors.New("session is invalid or expired")
-	ErrInvalidProfile   = errors.New("authentication profile is invalid")
+	ErrAccountExists      = errors.New("an account already exists for this phone number")
+	ErrInvalidCredentials = errors.New("phone number or password is incorrect")
+	ErrRecoveryMismatch   = errors.New("the account recovery details do not match")
+	ErrInvalidPassword    = fmt.Errorf("password must contain at least %d characters and no more than %d bytes", minPasswordRunes, maxPasswordBytes)
+	ErrPasswordChanged    = errors.New("password changed before this request completed")
+	ErrRateLimited        = errors.New("authentication request rate limit reached")
+	ErrUnauthenticated    = errors.New("session is invalid or expired")
+	ErrInvalidProfile     = errors.New("authentication profile is invalid")
 )
 
 type User struct {
@@ -39,17 +45,6 @@ type Session struct {
 	User      User      `json:"user"`
 }
 
-type Challenge struct {
-	ID          string
-	PhoneNumber string
-	FullName    string
-	DateOfBirth string
-	Purpose     string
-	CodeHash    []byte
-	ExpiresAt   time.Time
-	SourceIP    string
-}
-
 type SessionRecord struct {
 	TokenHash []byte
 	UserID    string
@@ -58,191 +53,181 @@ type SessionRecord struct {
 
 type Store interface {
 	SetCountry(context.Context, string, string, bool) (string, error)
-	CreateChallenge(context.Context, Challenge) (bool, error)
-	CancelChallenge(context.Context, string) error
-	VerifyChallenge(context.Context, string, []byte, SessionRecord, time.Time) (User, error)
+	RecordPasswordAttempt(context.Context, string, string, time.Time) error
+	CreatePasswordAccount(context.Context, Profile, []byte, SessionRecord) (User, error)
+	PasswordCredential(context.Context, string) (User, []byte, error)
+	CreatePasswordSession(context.Context, SessionRecord, []byte) error
+	RecoverPassword(context.Context, string, string, []byte, time.Time) error
+	PasswordHash(context.Context, string) ([]byte, error)
+	UpdatePassword(context.Context, string, []byte, []byte) error
 	ResolveSession(context.Context, []byte, time.Time) (User, error)
 	RevokeSession(context.Context, []byte, time.Time) error
 }
 
-type CodeSender interface {
-	SendCode(context.Context, string, string) error
-}
-
 type Service struct {
 	store     Store
-	sender    CodeSender
-	pepper    []byte
+	dummyHash []byte
 	now       func() time.Time
-	bypassOTP bool
 }
 
-func NewService(store Store, sender CodeSender, pepper []byte) (*Service, error) {
+func NewService(store Store) (*Service, error) {
 	if store == nil {
 		return nil, errors.New("authentication store is required")
 	}
-	if sender == nil {
-		return nil, errors.New("authentication code sender is required")
+	dummyHash, err := bcrypt.GenerateFromPassword([]byte("not-a-real-padi-password"), passwordHashCost)
+	if err != nil {
+		return nil, fmt.Errorf("prepare password verification: %w", err)
 	}
-	if len(pepper) < 32 {
-		return nil, errors.New("PADI_AUTH_PEPPER must contain at least 32 bytes")
-	}
-	return &Service{store: store, sender: sender, pepper: append([]byte(nil), pepper...), now: time.Now}, nil
+	return &Service{store: store, dummyHash: dummyHash, now: time.Now}, nil
 }
 
-// NewDevelopmentService skips proof of phone ownership. Callers must restrict
-// this service to explicitly configured development environments.
-func NewDevelopmentService(store Store) (*Service, error) {
-	if store == nil {
-		return nil, errors.New("authentication store is required")
-	}
-	pepper := make([]byte, 32)
-	if _, err := rand.Read(pepper); err != nil {
-		return nil, fmt.Errorf("create development authentication pepper: %w", err)
-	}
-	return &Service{store: store, pepper: pepper, now: time.Now, bypassOTP: true}, nil
-}
-
-type ChallengeResult struct {
-	ID      string   `json:"challenge_id,omitempty"`
-	Message string   `json:"message"`
-	Session *Session `json:"session,omitempty"`
-}
-
-func (service *Service) RequestRegistration(ctx context.Context, profile Profile, sourceIP string) (ChallengeResult, error) {
+func (service *Service) Register(ctx context.Context, profile Profile, password, sourceIP string) (Session, error) {
 	normalized, err := NormalizeProfile(profile, service.now())
 	if err != nil {
-		return ChallengeResult{}, fmt.Errorf("%w: %v", ErrInvalidProfile, err)
+		return Session{}, fmt.Errorf("%w: %v", ErrInvalidProfile, err)
 	}
-	return service.requestChallenge(ctx, Challenge{
-		PhoneNumber: normalized.PhoneNumber,
-		FullName:    normalized.FullName,
-		DateOfBirth: normalized.DateOfBirth,
-		Purpose:     "register",
-		SourceIP:    sourceIP,
-	})
-}
-
-func (service *Service) RequestLogin(ctx context.Context, phoneNumber, sourceIP string) (ChallengeResult, error) {
-	if !ValidPhoneNumber(phoneNumber) {
-		return ChallengeResult{}, fmt.Errorf("%w: phone number must use E.164 format", ErrInvalidProfile)
+	if err := ValidatePassword(password); err != nil {
+		return Session{}, err
 	}
-	return service.requestChallenge(ctx, Challenge{
-		PhoneNumber: phoneNumber,
-		Purpose:     "login",
-		SourceIP:    sourceIP,
-	})
-}
-
-func (service *Service) requestChallenge(ctx context.Context, challenge Challenge) (ChallengeResult, error) {
-	id, err := randomString(24)
+	if err := service.store.RecordPasswordAttempt(ctx, normalized.PhoneNumber, sourceIP, service.now().UTC()); err != nil {
+		return Session{}, err
+	}
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), passwordHashCost)
 	if err != nil {
-		return ChallengeResult{}, fmt.Errorf("create authentication challenge: %w", err)
-	}
-	code, err := verificationCode()
-	if err != nil {
-		return ChallengeResult{}, fmt.Errorf("create verification code: %w", err)
-	}
-	now := service.now().UTC()
-	challenge.ID = id
-	challenge.CodeHash = service.codeHash(id, code)
-	challenge.ExpiresAt = now.Add(challengeLifetime)
-
-	eligible, err := service.store.CreateChallenge(ctx, challenge)
-	if err != nil {
-		return ChallengeResult{}, err
-	}
-	if service.bypassOTP {
-		if !eligible {
-			return ChallengeResult{}, fmt.Errorf("%w: account details are not eligible; try signing in or creating an account", ErrInvalidProfile)
-		}
-		session, err := service.verify(ctx, id, code)
-		if err != nil {
-			if cancelErr := service.store.CancelChallenge(ctx, id); cancelErr != nil {
-				return ChallengeResult{}, fmt.Errorf("create development session: %w (also invalidate challenge: %v)", err, cancelErr)
-			}
-			return ChallengeResult{}, err
-		}
-		return ChallengeResult{Message: "OTP verification is disabled for development.", Session: &session}, nil
-	}
-	result := ChallengeResult{
-		ID:      id,
-		Message: "If the details are eligible, a verification code has been sent.",
-	}
-	if !eligible {
-		return result, nil
-	}
-	if err := service.sender.SendCode(ctx, challenge.PhoneNumber, code); err != nil {
-		if cancelErr := service.store.CancelChallenge(ctx, id); cancelErr != nil {
-			return ChallengeResult{}, fmt.Errorf("send verification code: %w (also invalidate challenge: %v)", err, cancelErr)
-		}
-		return ChallengeResult{}, fmt.Errorf("send verification code: %w", err)
-	}
-	return result, nil
-}
-
-func (service *Service) Verify(ctx context.Context, challengeID, code string) (Session, error) {
-	if service.bypassOTP {
-		return Session{}, ErrInvalidChallenge
-	}
-	return service.verify(ctx, challengeID, code)
-}
-
-func (service *Service) verify(ctx context.Context, challengeID, code string) (Session, error) {
-	if challengeID == "" || len(code) > 32 {
-		return Session{}, ErrInvalidChallenge
-	}
-	token, err := randomString(32)
-	if err != nil {
-		return Session{}, fmt.Errorf("create session token: %w", err)
+		return Session{}, fmt.Errorf("hash account password: %w", err)
 	}
 	userID, err := randomString(24)
 	if err != nil {
 		return Session{}, fmt.Errorf("create user id: %w", err)
 	}
-	expiresAt := service.now().UTC().Add(sessionLifetime)
-	tokenHash := sha256.Sum256([]byte(token))
-	user, err := service.store.VerifyChallenge(
-		ctx,
-		challengeID,
-		service.codeHash(challengeID, code),
-		SessionRecord{TokenHash: tokenHash[:], UserID: userID, ExpiresAt: expiresAt},
-		service.now().UTC(),
-	)
+	session, record, err := service.newSession(userID)
 	if err != nil {
 		return Session{}, err
 	}
-	return Session{Token: token, ExpiresAt: expiresAt, User: user}, nil
+	user, err := service.store.CreatePasswordAccount(ctx, normalized, passwordHash, record)
+	if err != nil {
+		return Session{}, err
+	}
+	session.User = user
+	return session, nil
+}
+
+func (service *Service) Login(ctx context.Context, phoneNumber, password, sourceIP string) (Session, error) {
+	if !ValidPhoneNumber(phoneNumber) {
+		return Session{}, fmt.Errorf("%w: phone number must use E.164 format", ErrInvalidProfile)
+	}
+	if err := ValidatePassword(password); err != nil {
+		return Session{}, err
+	}
+	if err := service.store.RecordPasswordAttempt(ctx, phoneNumber, sourceIP, service.now().UTC()); err != nil {
+		return Session{}, err
+	}
+	user, passwordHash, err := service.store.PasswordCredential(ctx, phoneNumber)
+	if errors.Is(err, ErrInvalidCredentials) || err == nil && len(passwordHash) == 0 {
+		_ = bcrypt.CompareHashAndPassword(service.dummyHash, []byte(password))
+		return Session{}, ErrInvalidCredentials
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	if bcrypt.CompareHashAndPassword(passwordHash, []byte(password)) != nil {
+		return Session{}, ErrInvalidCredentials
+	}
+	session, record, err := service.newSession(user.ID)
+	if err != nil {
+		return Session{}, err
+	}
+	if err := service.store.CreatePasswordSession(ctx, record, passwordHash); err != nil {
+		return Session{}, err
+	}
+	session.User = user
+	return session, nil
+}
+
+// SetPassword allows a signed-in legacy account to establish its first password.
+// Accounts that already have a password must prove it before changing it.
+func (service *Service) SetPassword(
+	ctx context.Context,
+	userID, phoneNumber, currentPassword, newPassword, sourceIP string,
+) error {
+	if err := ValidatePassword(newPassword); err != nil {
+		return err
+	}
+	if err := service.store.RecordPasswordAttempt(ctx, phoneNumber, sourceIP, service.now().UTC()); err != nil {
+		return err
+	}
+	currentHash, err := service.store.PasswordHash(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if len(currentHash) == 0 {
+		if currentPassword != "" {
+			return ErrInvalidCredentials
+		}
+	} else if bcrypt.CompareHashAndPassword(currentHash, []byte(currentPassword)) != nil {
+		return ErrInvalidCredentials
+	}
+	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), passwordHashCost)
+	if err != nil {
+		return fmt.Errorf("hash account password: %w", err)
+	}
+	return service.store.UpdatePassword(ctx, userID, currentHash, newHash)
+}
+
+func ValidatePassword(password string) error {
+	if !utf8.ValidString(password) || utf8.RuneCountInString(password) < minPasswordRunes ||
+		len(password) > maxPasswordBytes || strings.TrimSpace(password) == "" {
+		return ErrInvalidPassword
+	}
+	return nil
+}
+
+func (service *Service) newSession(userID string) (Session, SessionRecord, error) {
+	token, err := randomString(32)
+	if err != nil {
+		return Session{}, SessionRecord{}, fmt.Errorf("create session token: %w", err)
+	}
+	expiresAt := service.now().UTC().Add(sessionLifetime)
+	tokenHash := sha256.Sum256([]byte(token))
+	return Session{
+			Token:     token,
+			ExpiresAt: expiresAt,
+			User:      User{ID: userID},
+		}, SessionRecord{
+			TokenHash: tokenHash[:],
+			UserID:    userID,
+			ExpiresAt: expiresAt,
+		}, nil
 }
 
 func (service *Service) Authenticate(ctx context.Context, token string) (User, error) {
-	tokenBytes, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil || len(tokenBytes) != 32 {
+	hash := sessionTokenHash(token)
+	if hash == nil {
 		return User{}, ErrUnauthenticated
 	}
-	hash := sha256.Sum256([]byte(token))
-	user, err := service.store.ResolveSession(ctx, hash[:], service.now().UTC())
-	if err != nil {
-		return User{}, err
-	}
-	return user, nil
+	return service.store.ResolveSession(ctx, hash, service.now().UTC())
 }
 
 func (service *Service) Logout(ctx context.Context, token string) error {
-	tokenBytes, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil || len(tokenBytes) != 32 {
+	hash := sessionTokenHash(token)
+	if hash == nil {
 		return ErrUnauthenticated
 	}
-	hash := sha256.Sum256([]byte(token))
-	return service.store.RevokeSession(ctx, hash[:], service.now().UTC())
+	return service.store.RevokeSession(ctx, hash, service.now().UTC())
 }
 
-func (service *Service) codeHash(challengeID, code string) []byte {
-	mac := hmac.New(sha256.New, service.pepper)
-	_, _ = mac.Write([]byte(challengeID))
-	_, _ = mac.Write([]byte{':'})
-	_, _ = mac.Write([]byte(code))
-	return mac.Sum(nil)
+func sessionTokenHash(token string) []byte {
+	tokenBytes, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || len(tokenBytes) != 32 {
+		return nil
+	}
+	hash := sha256.Sum256([]byte(token))
+	return hash[:]
+}
+
+// SetCountry updates only the account resolved by the authenticated handler.
+func (service *Service) SetCountry(ctx context.Context, owner, code string, onlyIfMissing bool) (string, error) {
+	return service.store.SetCountry(ctx, owner, code, onlyIfMissing)
 }
 
 func randomString(size int) (string, error) {
@@ -251,25 +236,4 @@ func randomString(size int) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(data), nil
-}
-
-func verificationCode() (string, error) {
-	value, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%06d", value.Int64()), nil
-}
-
-func ValidVerificationCode(code string) bool {
-	if len(code) != 6 {
-		return false
-	}
-	_, err := strconv.Atoi(code)
-	return err == nil && strings.Trim(code, "0123456789") == ""
-}
-
-// SetCountry updates only the account resolved by the authenticated handler.
-func (service *Service) SetCountry(ctx context.Context, owner, code string, onlyIfMissing bool) (string, error) {
-	return service.store.SetCountry(ctx, owner, code, onlyIfMissing)
 }

@@ -51,9 +51,22 @@ class PersonalityConfigTests(unittest.TestCase):
 
     def test_compact_check_in_and_banter_guidance(self):
         guidance = core.export_personality()["warmth_guidance"]
-        self.assertLess(len(guidance.split()), 240)
+        self.assertLess(len(guidance.split()), 380)
         for phrase in ("welcome them warmly", "give them a turn", "rival corner",
                        "Retire used premises", "put the jokes down", "gist_seed"):
+            self.assertIn(phrase, guidance)
+
+    def test_intelligent_guidance_uses_lists_and_supports_bible_study(self):
+        guidance = core.export_personality()["warmth_guidance"]
+        for phrase in (
+            "Think carefully before answering",
+            "Separate established facts from uncertainty",
+            "Use concise lists by default",
+            "do not use tables unless the user asks",
+            "Help with Bible study",
+            "cite references accurately",
+            "Never invent verse wording",
+        ):
             self.assertIn(phrase, guidance)
 
     def test_disabled_traits_are_respected(self):

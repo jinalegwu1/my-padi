@@ -29,8 +29,7 @@ func NormalizeProfile(profile Profile, now time.Time) (Profile, error) {
 		}
 	}
 
-	birthDate, err := time.Parse("2006-01-02", profile.DateOfBirth)
-	if err != nil || birthDate.After(now.UTC()) {
+	if !validBirthDate(profile.DateOfBirth, now) {
 		return Profile{}, fmt.Errorf("date of birth must be a valid date in the past")
 	}
 
@@ -39,6 +38,11 @@ func NormalizeProfile(profile Profile, now time.Time) (Profile, error) {
 	}
 
 	return profile, nil
+}
+
+func validBirthDate(value string, now time.Time) bool {
+	date, err := time.Parse("2006-01-02", value)
+	return err == nil && date.Year() > 0 && !date.After(now.UTC())
 }
 
 func validE164(phoneNumber string) bool {

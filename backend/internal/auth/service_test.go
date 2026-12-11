@@ -4,329 +4,317 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"errors"
-	"io"
-	"net/http"
-	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
+type memoryAccount struct {
+	user         User
+	passwordHash []byte
+	dateOfBirth  string
+}
+
 type memoryAuthStore struct {
-	mu         sync.Mutex
-	challenges map[string]Challenge
-	session    SessionRecord
-	user       User
+	mu       sync.Mutex
+	accounts map[string]memoryAccount
+	sessions map[string]User
+	attempts int
+	rateErr  error
 }
 
 func newMemoryAuthStore() *memoryAuthStore {
-	return &memoryAuthStore{challenges: make(map[string]Challenge)}
+	return &memoryAuthStore{
+		accounts: make(map[string]memoryAccount),
+		sessions: make(map[string]User),
+	}
 }
 
 func (store *memoryAuthStore) SetCountry(_ context.Context, owner, code string, onlyIfMissing bool) (string, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if owner != store.user.ID {
-		return "", ErrUnauthenticated
+	for phone, account := range store.accounts {
+		if account.user.ID != owner {
+			continue
+		}
+		if !onlyIfMissing || account.user.CountryCode == "" {
+			account.user.CountryCode = code
+			store.accounts[phone] = account
+		}
+		return account.user.CountryCode, nil
 	}
-	if !onlyIfMissing || store.user.CountryCode == "" {
-		store.user.CountryCode = code
-	}
-	return store.user.CountryCode, nil
+	return "", ErrUnauthenticated
 }
 
-func (store *memoryAuthStore) CreateChallenge(_ context.Context, challenge Challenge) (bool, error) {
+func (store *memoryAuthStore) RecordPasswordAttempt(_ context.Context, _, _ string, _ time.Time) error {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	store.challenges[challenge.ID] = challenge
-	return true, nil
+	store.attempts++
+	return store.rateErr
 }
 
-func (store *memoryAuthStore) CancelChallenge(_ context.Context, id string) error {
+func (store *memoryAuthStore) CreatePasswordAccount(
+	_ context.Context, profile Profile, passwordHash []byte, session SessionRecord,
+) (User, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	delete(store.challenges, id)
+	if _, exists := store.accounts[profile.PhoneNumber]; exists {
+		return User{}, ErrAccountExists
+	}
+	user := User{ID: session.UserID, FullName: profile.FullName, PhoneNumber: profile.PhoneNumber}
+	store.accounts[profile.PhoneNumber] = memoryAccount{user: user, passwordHash: append([]byte(nil), passwordHash...), dateOfBirth: profile.DateOfBirth}
+	store.sessions[string(session.TokenHash)] = user
+	return user, nil
+}
+
+func (store *memoryAuthStore) PasswordCredential(_ context.Context, phone string) (User, []byte, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	account, ok := store.accounts[phone]
+	if !ok {
+		return User{}, nil, ErrInvalidCredentials
+	}
+	return account.user, append([]byte(nil), account.passwordHash...), nil
+}
+
+func (store *memoryAuthStore) CreatePasswordSession(_ context.Context, session SessionRecord, expected []byte) error {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	for _, account := range store.accounts {
+		if account.user.ID == session.UserID && bytes.Equal(expected, account.passwordHash) {
+			store.sessions[string(session.TokenHash)] = account.user
+			return nil
+		}
+	}
+	return ErrInvalidCredentials
+}
+
+func (store *memoryAuthStore) RecoverPassword(_ context.Context, phone, dob string, updated []byte, _ time.Time) error {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	account, ok := store.accounts[phone]
+	if !ok || dob != account.dateOfBirth {
+		return ErrRecoveryMismatch
+	}
+	account.passwordHash = updated
+	store.accounts[phone] = account
+	for token, user := range store.sessions {
+		if user.ID == account.user.ID {
+			delete(store.sessions, token)
+		}
+	}
 	return nil
 }
 
-func (store *memoryAuthStore) VerifyChallenge(_ context.Context, id string, codeHash []byte, session SessionRecord, now time.Time) (User, error) {
+func (store *memoryAuthStore) PasswordHash(_ context.Context, userID string) ([]byte, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	challenge, exists := store.challenges[id]
-	if !exists || !challenge.ExpiresAt.After(now) || !hmacEqual(challenge.CodeHash, codeHash) {
-		return User{}, ErrInvalidChallenge
+	for _, account := range store.accounts {
+		if account.user.ID == userID {
+			return append([]byte(nil), account.passwordHash...), nil
+		}
 	}
-	delete(store.challenges, id)
-	store.session = session
-	store.user = User{ID: session.UserID, FullName: challenge.FullName}
-	return store.user, nil
+	return nil, ErrUnauthenticated
 }
 
-func (store *memoryAuthStore) ResolveSession(context.Context, []byte, time.Time) (User, error) {
+func (store *memoryAuthStore) UpdatePassword(_ context.Context, userID string, expected, updated []byte) error {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if store.session.UserID == "" {
+	for phone, account := range store.accounts {
+		if account.user.ID != userID {
+			continue
+		}
+		if !bytes.Equal(account.passwordHash, expected) {
+			return ErrPasswordChanged
+		}
+		account.passwordHash = append([]byte(nil), updated...)
+		store.accounts[phone] = account
+		return nil
+	}
+	return ErrUnauthenticated
+}
+
+func (store *memoryAuthStore) ResolveSession(_ context.Context, hash []byte, _ time.Time) (User, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	user, ok := store.sessions[string(hash)]
+	if !ok {
 		return User{}, ErrUnauthenticated
 	}
-	return store.user, nil
+	return user, nil
 }
 
-func (store *memoryAuthStore) RevokeSession(context.Context, []byte, time.Time) error {
+func (store *memoryAuthStore) RevokeSession(_ context.Context, hash []byte, _ time.Time) error {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	store.session = SessionRecord{}
+	delete(store.sessions, string(hash))
 	return nil
 }
 
-type captureCodeSender struct {
-	phone string
-	code  string
-	err   error
-}
-
-func (sender *captureCodeSender) SendCode(_ context.Context, phone, code string) error {
-	sender.phone = phone
-	sender.code = code
-	return sender.err
-}
-
-func TestRegistrationAndSessionVerification(t *testing.T) {
+func TestRegisterAndLoginWithPassword(t *testing.T) {
 	store := newMemoryAuthStore()
-	sender := &captureCodeSender{}
-	service, err := NewService(store, sender, []byte("0123456789abcdef0123456789abcdef"))
+	service, err := NewService(store)
 	if err != nil {
-		t.Fatalf("NewService() error = %v", err)
+		t.Fatal(err)
 	}
-	service.now = func() time.Time { return time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC) }
+	service.now = func() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) }
+	profile := Profile{FullName: "Ada Lovelace", DateOfBirth: "1815-12-10", PhoneNumber: "+2348012345678"}
+	const password = "padi06"
+	created, err := service.Register(context.Background(), profile, password, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	if created.Token == "" || created.User.FullName != profile.FullName ||
+		!created.ExpiresAt.Equal(service.now().Add(sessionLifetime)) {
+		t.Fatalf("Register() session = %+v", created)
+	}
+	if bytes.Contains([]byte(created.Token), []byte(password)) {
+		t.Fatal("session token contains the password")
+	}
+	stored, hash, err := store.PasswordCredential(context.Background(), profile.PhoneNumber)
+	if err != nil || stored.ID != created.User.ID || bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil {
+		t.Fatal("registration did not persist a password hash and account")
+	}
 
-	challenge, err := service.RequestRegistration(context.Background(), Profile{
-		FullName: "Ada Lovelace", DateOfBirth: "1815-12-10", PhoneNumber: "+2348012345678",
-	}, "127.0.0.1")
-	if err != nil {
-		t.Fatalf("RequestRegistration() error = %v", err)
+	loggedIn, err := service.Login(context.Background(), profile.PhoneNumber, password, "127.0.0.1")
+	if err != nil || loggedIn.User.ID != created.User.ID {
+		t.Fatalf("Login() = %+v, %v", loggedIn, err)
 	}
-	if challenge.ID == "" || sender.phone != "+2348012345678" || !ValidVerificationCode(sender.code) {
-		t.Fatalf("challenge = %+v, sender phone/code = %q/%q", challenge, sender.phone, sender.code)
+	user, err := service.Authenticate(context.Background(), loggedIn.Token)
+	if err != nil || user.ID != created.User.ID {
+		t.Fatalf("Authenticate() = %+v, %v", user, err)
 	}
-	if challenge.Session != nil {
-		t.Fatal("OTP-enabled registration issued a session before code verification")
+	if err := service.Logout(context.Background(), loggedIn.Token); err != nil {
+		t.Fatal(err)
 	}
-	if challenge.Message == sender.code {
-		t.Fatal("verification code was returned to the caller")
-	}
-
-	wrongCode := "000000"
-	if sender.code == wrongCode {
-		wrongCode = "000001"
-	}
-	if _, err := service.Verify(context.Background(), challenge.ID, wrongCode); !errors.Is(err, ErrInvalidChallenge) {
-		t.Fatalf("Verify() with wrong code error = %v, want invalid challenge", err)
-	}
-	session, err := service.Verify(context.Background(), challenge.ID, sender.code)
-	if err != nil {
-		t.Fatalf("Verify() error = %v", err)
-	}
-	if session.Token == "" || session.User.FullName != "Ada Lovelace" ||
-		!session.ExpiresAt.Equal(service.now().Add(sessionLifetime)) {
-		t.Fatalf("session = %+v", session)
-	}
-	if _, err := service.Verify(context.Background(), challenge.ID, sender.code); !errors.Is(err, ErrInvalidChallenge) {
-		t.Fatalf("replayed Verify() error = %v, want invalid challenge", err)
+	if _, err := service.Authenticate(context.Background(), loggedIn.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("Authenticate() after logout error = %v", err)
 	}
 }
 
-func TestDevelopmentRegistrationCreatesRevocableSessionWithoutSMS(t *testing.T) {
+func TestLoginDoesNotRevealUnknownOrLegacyAccounts(t *testing.T) {
 	store := newMemoryAuthStore()
-	service, err := NewDevelopmentService(store)
+	service, err := NewService(store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := service.RequestRegistration(context.Background(), Profile{
-		FullName: "Development Test", DateOfBirth: "1990-01-01", PhoneNumber: "+2348012345678",
-	}, "127.0.0.1")
+	_, err = service.Login(context.Background(), "+2348012345678", "incorrect password", "")
+	if !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("unknown account login error = %v", err)
+	}
+	store.accounts["+2348012345678"] = memoryAccount{user: User{
+		ID: "legacy-user", FullName: "Legacy User", PhoneNumber: "+2348012345678",
+	}}
+	_, err = service.Login(context.Background(), "+2348012345678", "incorrect password", "")
+	if !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("legacy account login error = %v", err)
+	}
+}
+
+func TestRegistrationValidationAndDuplicatePhone(t *testing.T) {
+	service, err := NewService(newMemoryAuthStore())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Session == nil || result.ID != "" || result.Session.User.FullName != "Development Test" {
-		t.Fatal("development registration did not return a session without a public challenge")
+	ctx := context.Background()
+	profile := Profile{FullName: "Ada Lovelace", DateOfBirth: "1815-12-10", PhoneNumber: "+2348012345678"}
+	if _, err := service.Register(ctx, profile, "short", ""); !errors.Is(err, ErrInvalidPassword) {
+		t.Fatalf("weak password error = %v", err)
 	}
-	if len(store.challenges) != 0 {
-		t.Fatal("development registration left a reusable challenge")
+	if _, err := service.Register(ctx, Profile{}, "correct horse battery", ""); !errors.Is(err, ErrInvalidProfile) {
+		t.Fatalf("invalid profile error = %v", err)
 	}
-	hash := sha256.Sum256([]byte(result.Session.Token))
-	if !bytes.Equal(hash[:], store.session.TokenHash) {
-		t.Fatal("session token was not stored as a hash")
-	}
-	if _, err := service.Authenticate(context.Background(), result.Session.Token); err != nil {
-		t.Fatalf("development session could not authenticate: %v", err)
-	}
-	if _, err := service.Verify(context.Background(), "anything", "000000"); !errors.Is(err, ErrInvalidChallenge) {
-		t.Fatal("public OTP verification was accepted while disabled")
-	}
-	if err := service.Logout(context.Background(), result.Session.Token); err != nil {
+	if _, err := service.Register(ctx, profile, "correct horse battery", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Authenticate(context.Background(), result.Session.Token); !errors.Is(err, ErrUnauthenticated) {
-		t.Fatal("logged-out development session still authenticated")
+	if _, err := service.Register(ctx, profile, "another correct password", ""); !errors.Is(err, ErrAccountExists) {
+		t.Fatalf("duplicate phone error = %v", err)
 	}
 }
 
-type developmentFailureStore struct {
-	*memoryAuthStore
-	eligible    bool
-	createError error
-	verifyError error
-}
-
-func (store developmentFailureStore) CreateChallenge(ctx context.Context, challenge Challenge) (bool, error) {
-	if !store.eligible || store.createError != nil {
-		return false, store.createError
+func TestSetPasswordMigratesLegacySessionAndRequiresCurrentPasswordAfterward(t *testing.T) {
+	store := newMemoryAuthStore()
+	profile := Profile{FullName: "Legacy User", DateOfBirth: "1990-01-01", PhoneNumber: "+2348012345678"}
+	store.accounts[profile.PhoneNumber] = memoryAccount{user: User{
+		ID: "legacy-user", FullName: profile.FullName, PhoneNumber: profile.PhoneNumber,
+	}}
+	service, err := NewService(store)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return store.memoryAuthStore.CreateChallenge(ctx, challenge)
-}
-
-func (store developmentFailureStore) VerifyChallenge(ctx context.Context, id string, hash []byte, record SessionRecord, now time.Time) (User, error) {
-	if store.verifyError != nil {
-		return User{}, store.verifyError
+	if err := service.SetPassword(context.Background(), "legacy-user", profile.PhoneNumber, "", "legacy account password", "127.0.0.1"); err != nil {
+		t.Fatalf("SetPassword() for legacy account = %v", err)
 	}
-	return store.memoryAuthStore.VerifyChallenge(ctx, id, hash, record, now)
+	if _, err := service.Login(context.Background(), profile.PhoneNumber, "legacy account password", "127.0.0.1"); err != nil {
+		t.Fatalf("Login() after migration = %v", err)
+	}
+	if err := service.SetPassword(context.Background(), "legacy-user", profile.PhoneNumber, "wrong current password", "new006", "127.0.0.1"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("SetPassword() with incorrect current password = %v", err)
+	}
+	if err := service.SetPassword(context.Background(), "legacy-user", profile.PhoneNumber, "legacy account password", "new006", "127.0.0.1"); err != nil {
+		t.Fatalf("SetPassword() with correct current password = %v", err)
+	}
+	if _, err := service.Login(context.Background(), profile.PhoneNumber, "legacy account password", "127.0.0.1"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("old password login error = %v", err)
+	}
+	if _, err := service.Login(context.Background(), profile.PhoneNumber, "new006", "127.0.0.1"); err != nil {
+		t.Fatalf("new password login error = %v", err)
+	}
 }
 
-func TestDevelopmentLoginRetainsEligibilityAndFailureChecks(t *testing.T) {
-	storeError := errors.New("database unavailable")
+func TestPasswordAttemptsSurfaceRateLimit(t *testing.T) {
+	store := newMemoryAuthStore()
+	store.rateErr = ErrRateLimited
+	service, err := NewService(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.Login(context.Background(), "+2348012345678", "correct horse battery", "127.0.0.1")
+	if !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("Login() rate limit error = %v", err)
+	}
+}
+
+func TestPasswordValidation(t *testing.T) {
 	for _, test := range []struct {
-		name                                string
-		eligible                            bool
-		createError, verifyError, wantError error
+		password string
+		valid    bool
 	}{
-		{name: "eligible account", eligible: true},
-		{name: "unknown account", wantError: ErrInvalidProfile},
-		{name: "rate limited", createError: ErrRateLimited, wantError: ErrRateLimited},
-		{name: "database unavailable", createError: storeError, wantError: storeError},
-		{name: "session failure", eligible: true, verifyError: storeError, wantError: storeError},
+		{"", false},
+		{"short", false},
+		{"àbẹ̀rẹ", true},
+		{"padi06", true},
+		{"            ", false},
+		{"correct horse battery", true},
+		{string(bytes.Repeat([]byte("x"), maxPasswordBytes)), true},
+		{string(bytes.Repeat([]byte("x"), maxPasswordBytes+1)), false},
+		{string([]byte{0xff}), false},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			store := developmentFailureStore{newMemoryAuthStore(), test.eligible, test.createError, test.verifyError}
-			service, err := NewDevelopmentService(store)
-			if err != nil {
-				t.Fatal(err)
-			}
-			result, err := service.RequestLogin(context.Background(), "+2348012345678", "127.0.0.1")
-			if !errors.Is(err, test.wantError) {
-				t.Fatalf("RequestLogin() error = %v, want %v", err, test.wantError)
-			}
-			if (result.Session != nil) != (test.wantError == nil) {
-				t.Fatal("session returned for failed login or missing from successful login")
-			}
-			if len(store.challenges) != 0 {
-				t.Fatal("login left an unconsumed challenge")
-			}
-		})
+		err := ValidatePassword(test.password)
+		if (err == nil) != test.valid {
+			t.Errorf("ValidatePassword(%q) error = %v, valid = %v", test.password, err, test.valid)
+		}
 	}
-	service, err := NewDevelopmentService(newMemoryAuthStore())
+}
+
+func TestSessionTokensAreStoredAsHashes(t *testing.T) {
+	store := newMemoryAuthStore()
+	service, err := NewService(store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.RequestLogin(context.Background(), "invalid", ""); !errors.Is(err, ErrInvalidProfile) {
-		t.Fatal("development login skipped phone validation")
-	}
-	if _, err := service.RequestRegistration(context.Background(), Profile{}, ""); !errors.Is(err, ErrInvalidProfile) {
-		t.Fatal("development registration skipped profile validation")
-	}
-}
-
-func TestAuthenticationRequiresStrongPepperAndValidPhone(t *testing.T) {
-	if _, err := NewService(newMemoryAuthStore(), &captureCodeSender{}, []byte("too short")); err == nil {
-		t.Fatal("NewService() accepted a weak pepper")
-	}
-	if _, err := NewService(newMemoryAuthStore(), &captureCodeSender{}, make([]byte, 32)); err != nil {
-		t.Fatalf("NewService() rejected a 32-byte pepper: %v", err)
-	}
-	if ValidPhoneNumber("2348012345678") || !ValidPhoneNumber("+2348012345678") {
-		t.Fatal("ValidPhoneNumber() did not enforce E.164 format")
-	}
-}
-
-func TestFailedSMSDeliveryInvalidatesChallenge(t *testing.T) {
-	store := newMemoryAuthStore()
-	sender := &captureCodeSender{err: errors.New("Termii unavailable")}
-	service, err := NewService(store, sender, []byte("0123456789abcdef0123456789abcdef"))
-	if err != nil {
-		t.Fatalf("NewService() error = %v", err)
-	}
-	_, err = service.RequestRegistration(context.Background(), Profile{
+	session, err := service.Register(context.Background(), Profile{
 		FullName: "Ada Lovelace", DateOfBirth: "1815-12-10", PhoneNumber: "+2348012345678",
-	}, "127.0.0.1")
-	if err == nil {
-		t.Fatal("RequestRegistration() error = nil, want SMS delivery failure")
-	}
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if len(store.challenges) != 0 {
-		t.Fatalf("stored challenges = %d, want failed-delivery challenge invalidated", len(store.challenges))
-	}
-}
-
-func TestTermiiSenderUsesConfiguredSMSRequest(t *testing.T) {
-	var requestBody []byte
-	sender, err := NewTermiiSender("test-api-key", "PADI", "https://api.ng.termii.com")
+	}, "correct horse battery", "")
 	if err != nil {
-		t.Fatalf("NewTermiiSender() error = %v", err)
+		t.Fatal(err)
 	}
-	sender.endpoint = "https://termii.test/send"
-	sender.client = testHTTPClient(func(requestBodyValue []byte) {
-		requestBody = append([]byte(nil), requestBodyValue...)
-	})
-	if err := sender.SendCode(context.Background(), "+2348012345678", "012345"); err != nil {
-		t.Fatalf("SendCode() error = %v", err)
+	hash := sha256.Sum256([]byte(session.Token))
+	user, err := store.ResolveSession(context.Background(), hash[:], time.Now())
+	if err != nil || user.ID != session.User.ID {
+		t.Fatal("session token hash was not stored for the account")
 	}
-	for _, expected := range [][]byte{
-		[]byte(`"to":"2348012345678"`),
-		[]byte(`"from":"PADI"`),
-		[]byte(`"api_key":"test-api-key"`),
-		[]byte(`"sms":"Your My PADI verification code is 012345.`),
-	} {
-		if !bytes.Contains(requestBody, expected) {
-			t.Errorf("Termii request body %s does not contain %s", requestBody, expected)
-		}
-	}
-}
-
-func TestTermiiSenderRequiresSecureAccountBaseURL(t *testing.T) {
-	for _, baseURL := range []string{
-		"http://api.ng.termii.com",
-		"https://api.ng.termii.com/path",
-		"https://user:password@api.ng.termii.com",
-	} {
-		if _, err := NewTermiiSender("key", "PADI", baseURL); err == nil {
-			t.Errorf("NewTermiiSender(%q) error = nil, want invalid HTTPS origin error", baseURL)
-		}
-	}
-}
-
-func hmacEqual(first, second []byte) bool {
-	return subtle.ConstantTimeCompare(first, second) == 1
-}
-
-type roundTripperFunc func(*http.Request) (*http.Response, error)
-
-func (roundTripper roundTripperFunc) RoundTrip(request *http.Request) (*http.Response, error) {
-	return roundTripper(request)
-}
-
-func testHTTPClient(capture func([]byte)) *http.Client {
-	return &http.Client{Transport: roundTripperFunc(func(request *http.Request) (*http.Response, error) {
-		body, err := io.ReadAll(request.Body)
-		if err != nil {
-			return nil, err
-		}
-		capture(body)
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Body:       io.NopCloser(strings.NewReader(`{"message":"ok"}`)),
-			Header:     make(http.Header),
-		}, nil
-	})}
 }

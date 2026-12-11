@@ -1,0 +1,26 @@
+{
+  "id": "/",
+  "name": "My PADI",
+  "short_name": "PADI",
+  "description": "A multilingual AI companion for conversation, learning, and everyday life.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#102e29",
+  "theme_color": "#102e29",
+  "icons": [
+    {
+      "src": "/icons/padi-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/padi-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

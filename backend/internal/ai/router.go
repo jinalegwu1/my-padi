@@ -115,8 +115,6 @@ func newRouter(models []ModelConfig, providers map[string]Provider, routing Rout
 		routing.FastModel,
 		routing.ReasoningModel,
 		routing.BackupModel,
-		routing.VoicePrimaryModel,
-		routing.VoiceBackupModel,
 	} {
 		if modelID != "" {
 			if _, exists := registered[modelID]; !exists {
@@ -186,7 +184,7 @@ func (router *Router) generate(ctx context.Context, request Request, stream *tex
 		request.MaxOutputTokens = defaultMaxOutputTokens
 	}
 
-	candidates := router.candidates(request)
+	candidates := router.candidates()
 	var lastErr error
 	for _, modelID := range candidates {
 		result, err := router.generateWithModel(ctx, modelID, request, stream)
@@ -238,153 +236,6 @@ func (router *Router) GenerateWithModel(ctx context.Context, modelID string, req
 		return Response{}, fmt.Errorf("unknown AI model %q", modelID)
 	}
 	return router.generateWithModel(ctx, modelID, request, nil)
-}
-
-// SupportsGroqVoiceStreaming retains the capability name used by existing
-// clients. Conversation generation now streams either configured text model;
-// Spoken audio is produced by the separately configured Python voice engine.
-func (router *Router) SupportsGroqVoiceStreaming() bool {
-	candidates := router.voiceCandidates()
-	if len(candidates) == 0 {
-		return false
-	}
-	for _, id := range candidates {
-		model, ok := router.models[id]
-		if !ok || (model.Provider != ProviderGemini && model.Provider != ProviderGroq && model.Provider != ProviderAgnes) {
-			return false
-		}
-		if _, ok := router.providers[model.Provider].(StreamingProvider); !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func (router *Router) voiceCandidates() []string {
-	primary, backup := router.routing.VoicePrimaryModel, router.routing.VoiceBackupModel
-	if primary == "" {
-		primary = router.routing.PrimaryModel
-	}
-	if backup == "" {
-		backup = router.routing.FastModel
-	}
-	result := []string{}
-	for _, id := range []string{primary, backup} {
-		if id != "" && !containsModel(result, id) {
-			result = append(result, id)
-		}
-	}
-	return result
-}
-
-// StreamVoice uses the voice-specific text route, preserving ordinary chat
-// routing. Fallback is safe only before any text reaches TTS; a partial answer
-// fails and is cancelled instead of appending a second model's response.
-func (router *Router) StreamVoice(ctx context.Context, request Request, onDelta func(string) error) (Response, error) {
-	if !router.SupportsGroqVoiceStreaming() {
-		return Response{}, errors.New("voice text streaming is unavailable")
-	}
-	if err := validateRequest(request); err != nil {
-		return Response{}, err
-	}
-	request.Voice = true
-	if request.Task == "" || request.Complexity == "" {
-		task, complexity := InferTaskAndComplexity(request.Messages)
-		if request.Task == "" {
-			request.Task = task
-		}
-		if request.Complexity == "" {
-			request.Complexity = complexity
-		}
-	}
-	request = withApplicationInstructions(request)
-	if request.MaxOutputTokens == 0 {
-		request.MaxOutputTokens = defaultMaxOutputTokens
-	}
-	var lastErr error
-	for _, id := range router.voiceCandidates() {
-		completionRetried := false
-		for {
-			delivered := false
-			result, err := router.streamWithModel(ctx, id, request, func(delta string) error {
-				if delta != "" {
-					delivered = true
-				}
-				if onDelta != nil {
-					return onDelta(delta)
-				}
-				return nil
-			})
-			if err == nil {
-				return result, nil
-			}
-			lastErr = err
-			if errors.Is(err, ErrOutputTokenLimit) && !delivered && !completionRetried && ctx.Err() == nil {
-				if larger, ok := largerCompletionBudget(request); ok {
-					request = larger
-					completionRetried = true
-					continue
-				}
-			}
-			if delivered || ctx.Err() != nil || (!retryable(err) && !errors.Is(err, ErrIncompleteProviderResponse) && !errors.Is(err, ErrCircuitOpen) && !errors.Is(err, ErrUsageLimitReached)) {
-				return Response{}, err
-			}
-			break
-		}
-	}
-	return Response{}, lastErr
-}
-
-func (router *Router) streamWithModel(ctx context.Context, modelID string, request Request, onDelta func(string) error) (Response, error) {
-	model := router.models[modelID]
-	if router.limiter == nil {
-		return Response{}, ErrUsageLimiterUnavailable
-	}
-	if !router.disableLimits && !router.breaker(modelID).allow(router.now()) {
-		return Response{}, ErrCircuitOpen
-	}
-	reservedAt := router.now()
-	if err := router.limiter.Reserve(ctx, model.Provider, estimateTokenUnits(request)+request.MaxOutputTokens, FreeUsageLimits(), reservedAt); err != nil {
-		return Response{}, err
-	}
-	timeout := defaultModelTimeout
-	if model.TimeoutMillis > 0 {
-		timeout = time.Duration(model.TimeoutMillis) * time.Millisecond
-	}
-	modelContext, cancel := context.WithTimeout(ctx, timeout)
-	started := router.now()
-	result, err := router.providers[model.Provider].(StreamingProvider).Stream(modelContext, model, request, onDelta)
-	cancel()
-	duration := router.now().Sub(started)
-	if err == nil && (result.Usage.InputTokens < 0 || result.Usage.OutputTokens < 0) {
-		err = &ProviderError{Provider: model.Provider, Err: ErrInvalidProviderUsage}
-	}
-	if err == nil && strings.TrimSpace(result.Content) == "" {
-		err = &ProviderError{Provider: model.Provider, Retryable: true, Err: ErrEmptyProviderResponse}
-	}
-	if err == nil {
-		err = validateCompleteText(model.Provider, result.Content)
-	}
-	if err != nil {
-		if errors.Is(err, ErrIncompleteProviderResponse) && result.Usage != (Usage{}) && result.Usage.InputTokens >= 0 && result.Usage.OutputTokens >= 0 {
-			if ledgerErr := router.limiter.RecordUsage(ctx, model.Provider, result.Usage, reservedAt); ledgerErr != nil {
-				return Response{}, fmt.Errorf("record incomplete AI provider usage: %w", ledgerErr)
-			}
-		}
-		if !router.disableLimits {
-			router.breaker(modelID).recordFailure(router.now(), retryable(err))
-		}
-		router.observe(model, duration, false, classifyError(err), result.Usage)
-		return Response{}, err
-	}
-	if err := router.limiter.RecordUsage(ctx, model.Provider, result.Usage, reservedAt); err != nil {
-		router.observe(model, duration, false, "usage_ledger_error", result.Usage)
-		return Response{}, fmt.Errorf("record AI provider usage: %w", err)
-	}
-	router.breaker(modelID).recordSuccess()
-	result.Provider, result.Model = model.Provider, model.Model
-	router.observe(model, duration, true, "", result.Usage)
-	return result, nil
 }
 
 func (router *Router) generateWithModel(ctx context.Context, modelID string, request Request, stream *textStream) (Response, error) {
@@ -465,8 +316,7 @@ func (router *Router) generateWithModel(ctx context.Context, modelID string, req
 			if isTimeoutError(err) {
 				return Response{}, err
 			}
-			if retryable(err) && !shouldFallbackImmediately(err) &&
-				!(request.Voice && shouldVoiceFallbackImmediately(err)) {
+			if retryable(err) && !shouldFallbackImmediately(err) {
 				continue
 			}
 			return Response{}, err
@@ -507,13 +357,6 @@ func shouldFallbackImmediately(err error) bool {
 		(providerErr.Status == 404 || providerErr.Status == 429)
 }
 
-func shouldVoiceFallbackImmediately(err error) bool {
-	var providerErr *ProviderError
-	return errors.As(err, &providerErr) &&
-		(providerErr.Status == 408 || providerErr.Status == 429 ||
-			providerErr.Status == 503 || providerErr.Status == 504)
-}
-
 func isReasoningTask(task Task) bool {
 	switch task {
 	case TaskReasoning, TaskPlanning, TaskTechnical, TaskDecision, TaskAnalysis, TaskLearning, TaskQualityReview:
@@ -531,38 +374,14 @@ func estimateTokenUnits(request Request) int {
 	return total
 }
 
-func (router *Router) candidates(request Request) []string {
-	if request.Voice {
-		candidates := router.voiceCandidates()
-		seen := make(map[string]bool, len(candidates))
-		unique := candidates[:0]
-		for _, modelID := range candidates {
-			if modelID == "" || seen[modelID] {
-				continue
-			}
-			seen[modelID] = true
-			unique = append(unique, modelID)
-		}
-		return unique
-	}
-
-	// Simple conversations go to the fast model first for sub-5-second replies.
-	// Complex conversations keep the primary reasoning route.
-	var ordered []string
-	if request.Complexity == ComplexitySimple && router.routing.FastModel != "" {
-		ordered = []string{
-			router.routing.FastModel,
-			router.routing.PrimaryModel,
-			router.routing.BackupModel,
-			router.routing.ReasoningModel,
-		}
-	} else {
-		ordered = []string{
-			router.routing.PrimaryModel,
-			router.routing.BackupModel,
-			router.routing.FastModel,
-			router.routing.ReasoningModel,
-		}
+func (router *Router) candidates() []string {
+	// Text requests keep the configured provider priority regardless of task
+	// or complexity.
+	ordered := []string{
+		router.routing.PrimaryModel,
+		router.routing.FastModel,
+		router.routing.BackupModel,
+		router.routing.ReasoningModel,
 	}
 	seen := make(map[string]bool, len(ordered))
 	unique := ordered[:0]

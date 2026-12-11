@@ -3,7 +3,6 @@ import { Image } from 'expo-image';
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { PadiAvatar } from '@/components/padi-avatar';
 import { MarkdownMessage } from '@/components/chat/markdown-message';
 import { fonts, radius, spacing, useColors, useType } from '@/constants/theme';
 import { VISUALS } from '@/data/visuals';
@@ -12,41 +11,27 @@ import type { Message, ResponseRating, VisualBlock } from '@/types';
 
 type Props = {
   message: Message;
-  /** Shown under a voice-session message. */
-  voiceLabel?: string;
+  author: string;
   feedbackLabels?: Record<ResponseRating, string>;
   feedbackSaving?: boolean;
   onFeedback?: (messageID: string, rating: ResponseRating) => void;
-  speechState?: 'idle' | 'loading' | 'speaking' | 'paused' | 'error';
-  speechError?: string;
-  onSpeak?: (message: Message) => void;
-  onPauseSpeech?: () => void;
-  onResumeSpeech?: () => void;
-  onStopSpeech?: () => void;
 };
 
 /** One message in the conversation. PADI on the start side, the user on the end side. */
 export const MessageBubble = memo(function MessageBubble({
-  message,
-  voiceLabel,
+  message, author,
   feedbackLabels,
   feedbackSaving = false,
   onFeedback,
-  speechState = 'idle',
-  speechError,
-  onSpeak,
-  onPauseSpeech,
-  onResumeSpeech,
-  onStopSpeech,
 }: Props) {
-  const colors = useColors();
+  const colors = useColors('chat');
   const type = useType();
   const isUser = message.role === 'user';
 
   if (message.pending) {
     return (
       <View style={styles.rowStart}>
-        <PadiAvatar size={30} style={styles.avatar} />
+        <Text style={[styles.metaText, { color: colors.muted, fontSize: type.micro }]}>{author}</Text>
         <View
           accessibilityLabel="PADI is typing"
           style={[
@@ -62,8 +47,13 @@ export const MessageBubble = memo(function MessageBubble({
 
   return (
     <View style={isUser ? styles.rowEnd : styles.rowStart}>
-      {!isUser ? <PadiAvatar size={30} style={styles.avatar} /> : null}
       <View style={styles.column}>
+        <View style={[styles.meta, isUser ? styles.metaEnd : styles.metaStart]}>
+          <Text style={{ fontFamily: fonts.bold, color: colors.muted, fontSize: type.micro }}>{author}</Text>
+          <Text style={[styles.metaText, { color: colors.muted, fontSize: type.micro }]}>
+            {formatClock(message.createdAt)}
+          </Text>
+        </View>
         <View
           style={[
             styles.bubble,
@@ -93,19 +83,7 @@ export const MessageBubble = memo(function MessageBubble({
 
         {message.visual ? <VisualBlockView block={message.visual} /> : null}
 
-        <View style={[styles.meta, isUser ? styles.metaEnd : styles.metaStart]}>
-          {message.viaVoice ? (
-            <View style={styles.voiceTag}>
-              <Ionicons name="mic" size={11} color={colors.muted} />
-              <Text style={[styles.metaText, { color: colors.muted, fontSize: type.micro }]}>
-                {voiceLabel ?? 'Voice'}
-              </Text>
-            </View>
-          ) : null}
-          <Text style={[styles.metaText, { color: colors.muted, fontSize: type.micro }]}>
-            {formatClock(message.createdAt)}
-          </Text>
-        </View>
+
         {!isUser && message.backendChat && feedbackLabels && onFeedback ? (
           <View style={styles.feedbackRow} accessibilityLabel="Rate PADI's reply">
             {([
@@ -141,63 +119,6 @@ export const MessageBubble = memo(function MessageBubble({
             ))}
           </View>
         ) : null}
-        {!isUser && message.backendChat && onSpeak ? (
-          <View style={styles.speechControls}>
-            {speechState === 'speaking' ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Pause spoken reply"
-                onPress={onPauseSpeech}
-                style={styles.speechButton}>
-                <Ionicons name="pause" size={15} color={colors.primary} />
-                <Text style={[styles.speechButtonText, { color: colors.primary, fontSize: type.caption }]}>Pause</Text>
-              </Pressable>
-            ) : speechState === 'paused' ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Resume spoken reply"
-                onPress={onResumeSpeech}
-                style={styles.speechButton}>
-                <Ionicons name="play" size={15} color={colors.primary} />
-                <Text style={[styles.speechButtonText, { color: colors.primary, fontSize: type.caption }]}>Resume</Text>
-              </Pressable>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={speechState === 'loading' ? 'Preparing spoken reply' : 'Play spoken reply'}
-                accessibilityState={{ disabled: speechState === 'loading' }}
-                disabled={speechState === 'loading'}
-                onPress={() => onSpeak(message)}
-                style={styles.speechButton}>
-                <Ionicons
-                  name={speechState === 'loading' ? 'hourglass-outline' : 'play'}
-                  size={15}
-                  color={colors.primary}
-                />
-                <Text style={[styles.speechButtonText, { color: colors.primary, fontSize: type.caption }]}>
-                  {speechState === 'loading' ? 'Preparing audio…' : speechState === 'error' ? 'Try again' : 'Play'}
-                </Text>
-              </Pressable>
-            )}
-            {speechState === 'loading' || speechState === 'speaking' || speechState === 'paused' ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={speechState === 'loading' ? 'Cancel spoken reply' : 'Stop spoken reply'}
-                onPress={onStopSpeech}
-                style={styles.speechButton}>
-                <Ionicons name="stop" size={15} color={colors.muted} />
-                <Text style={[styles.speechButtonText, { color: colors.muted, fontSize: type.caption }]}>
-                  {speechState === 'loading' ? 'Cancel' : 'Stop'}
-                </Text>
-              </Pressable>
-            ) : null}
-            {speechError ? (
-              <Text accessibilityRole="alert" style={[styles.speechError, { color: colors.danger, fontSize: type.micro }]}>
-                {speechError}
-              </Text>
-            ) : null}
-          </View>
-        ) : null}
       </View>
     </View>
   );
@@ -205,7 +126,7 @@ export const MessageBubble = memo(function MessageBubble({
 
 /** Rich content PADI can show inside a conversation. */
 function VisualBlockView({ block }: { block: VisualBlock }) {
-  const colors = useColors();
+  const colors = useColors('chat');
   const type = useType();
 
   if (block.type === 'image') {
@@ -336,7 +257,7 @@ function VisualBlockView({ block }: { block: VisualBlock }) {
 
 /** Three animated dots shown while PADI composes a reply. */
 function TypingDots() {
-  const colors = useColors();
+  const colors = useColors('chat');
   return (
     <View style={styles.dots}>
       {[0, 1, 2].map((i) => (
@@ -353,29 +274,22 @@ function TypingDots() {
 }
 
 const styles = StyleSheet.create({
-  rowStart: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: spacing.sm,
-    paddingEnd: spacing.xxl,
-  },
-  rowEnd: { flexDirection: 'row', justifyContent: 'flex-end', paddingStart: spacing.xxl },
-  avatar: { marginBottom: spacing.lg },
-  column: { flexShrink: 1, gap: spacing.xs },
+  rowStart: { alignSelf: 'flex-start', maxWidth: '96%', gap: spacing.xs },
+  rowEnd: { alignSelf: 'flex-end', maxWidth: '96%' },
+  column: { flexShrink: 1, minWidth: 0, maxWidth: 624, gap: spacing.xs },
   bubble: {
     borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: spacing.base,
     paddingVertical: spacing.md,
   },
-  padiBubble: { borderBottomStartRadius: 6 },
-  userBubble: { borderBottomEndRadius: 6 },
+  padiBubble: { borderTopStartRadius: 4 },
+  userBubble: { borderTopEndRadius: 4 },
   text: { fontFamily: fonts.regular },
   meta: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   metaStart: { justifyContent: 'flex-start', paddingStart: spacing.xs },
   metaEnd: { justifyContent: 'flex-end', paddingEnd: spacing.xs },
   metaText: { fontFamily: fonts.medium },
-  voiceTag: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   feedbackRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, paddingStart: spacing.xs },
   feedbackButton: {
     flexDirection: 'row',
@@ -387,10 +301,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
   },
   feedbackText: { fontFamily: fonts.medium },
-  speechControls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, paddingStart: spacing.xs },
-  speechButton: { minHeight: 30, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: spacing.xs },
-  speechButtonText: { fontFamily: fonts.medium },
-  speechError: { flexBasis: '100%', fontFamily: fonts.regular, paddingStart: spacing.xs },
   visualCard: {
     borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,

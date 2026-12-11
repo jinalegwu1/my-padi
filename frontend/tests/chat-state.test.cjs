@@ -16,17 +16,11 @@ async function fixture(initialMessages = []) {
   const api = {
     APIError: class extends Error {},
     sendChat: async (...args) => { calls.push(args); return backend(...args); },
-    streamVoiceChat: async (token, messages, memoryRevision, signal, onText, voiceContext, languageCode, greeting) => {
-      const request = backend(token, messages, memoryRevision, signal, 'voice', voiceContext, languageCode,onText);
-      calls.push([token, messages, memoryRevision, signal, 'voice', voiceContext, languageCode, greeting]);
-      return new Promise((resolve, reject) => {
-        const abort = () => reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
-        signal.addEventListener('abort', abort, { once: true });
-        request.then(response => {
-          signal.removeEventListener('abort', abort);
-          if (!signal.aborted) { onText(response.reply); resolve(response); }
-        }, error => { signal.removeEventListener('abort', abort); reject(error); });
-      });
+    streamChat: async (...args) => {
+      calls.push(args);
+      const response = await backend(...args);
+      args[4](response.reply);
+      return response;
     },
     submitResponseFeedback: async (...args) => { feedbackCalls.push(args); },
   };
@@ -42,32 +36,33 @@ async function fixture(initialMessages = []) {
       clearSession: async () => { session = null; listeners.forEach(fn => fn()); },
     },
   });
-  let text, voice, root;
+  let text, root;
   function TextProbe() { text = exported.useChat(); return null; }
-  function VoiceProbe() { voice = exported.useChat(); return null; }
-  await act(async () => { root = create(React.createElement(exported.ChatProvider, null, React.createElement(TextProbe), React.createElement(VoiceProbe))); });
+  await act(async () => { root = create(React.createElement(exported.ChatProvider, null, React.createElement(TextProbe))); });
   return {
-    calls, feedbackCalls, api, get text() { return text; }, get voice() { return voice; },
+    calls, feedbackCalls, api, get text() { return text; },
     backend: fn => { backend = fn; },
     switchAccount: async () => act(async () => { session = { token: 'b-token', user: { id: 'b' } }; listeners.forEach(fn => fn()); }),
     close: async () => act(async () => root.unmount()),
   };
 }
 
-test('text and voice share replies, consent revision, and conversation context', async () => {
+test('streamed text follows the previous turn and its memory revision', async () => {
   const f = await fixture();
   try {
     await act(async () => { assert.equal(await f.text.send('Our project is PADI', 'a'), 'sent'); });
-    await act(async () => { assert.equal((await f.voice.sendVoice('What is our project?', 'a', new AbortController().signal)).status, 'sent'); });
+    const deltas = [];
+    await act(async () => {
+      const result = await f.text.sendStreamingText('What is our project?', 'a', new AbortController().signal, delta => deltas.push(delta));
+      assert.equal(result.status, 'sent');
+    });
+    assert.deepEqual(deltas, ['Real reply 😊']);
     assert.deepEqual(f.calls[1][1], [
       { role: 'user', content: 'Our project is PADI' }, { role: 'assistant', content: 'Real reply 😊' },
       { role: 'user', content: 'What is our project?' },
     ]);
     assert.equal(f.calls[1][2], 7);
-    assert.equal(f.calls[1][6], 'en-NG');
-    assert.equal(f.text.messages, f.voice.messages);
     assert.equal(f.text.messages.length, 4);
-    assert.equal(f.text.messages[2].viaVoice, true);
     assert.equal(f.text.messages[3].backendUserID, 'a');
   } finally { await f.close(); }
 });
@@ -77,8 +72,7 @@ test('first text greeting uses real chat guidance without displaying a synthetic
   try {
     f.backend(async () => ({ reply: 'Hey! Good to see you. What has your day been up to?', memory_revision: 0 }));
     await act(async () => { assert.equal((await f.text.greet('a', 'fr-FR')).status, 'sent'); });
-    assert.equal(f.calls[0][4], 'text');
-    assert.equal(f.calls[0][7], true);
+    assert.equal(f.calls[0][4], 'fr-FR');
     assert.ok(JSON.parse(f.calls[0][1][0].content.split('\n')[1]).gist_seed);
     assert.equal(f.text.messages.length, 1);
     assert.equal(f.text.messages[0].role, 'padi');
@@ -87,27 +81,6 @@ test('first text greeting uses real chat guidance without displaying a synthetic
     assert.equal(f.calls[1][1][0].content, f.calls[0][1][0].content);
     assert.equal(f.calls[1][1][1].content, 'Hey! Good to see you. What has your day been up to?');
     assert.equal(f.calls[1][1].length, 3);
-  } finally { await f.close(); }
-});
-
-test('voice greeting resumes existing context through the voice stream, and New chat generates a fresh greeting', async () => {
-  const f = await fixture();
-  try {
-    await act(async () => { await f.text.send('I am practising for an interview.', 'a'); });
-    const deltas = [];
-    await act(async () => { await f.voice.greet('a', 'pcm-NG', new AbortController().signal, delta => deltas.push(delta)); });
-    assert.equal(f.calls[1][4], 'voice');
-    assert.equal(f.calls[1][7], true);
-    assert.equal(f.calls[1][1][0].content, 'I am practising for an interview.');
-    assert.equal(f.calls[1][6], 'pcm-NG');
-    assert.deepEqual(deltas, ['Real reply 😊']);
-    assert.equal(f.voice.messages.filter(m => m.role === 'user').length, 1);
-    await act(async () => { f.text.newChat(); });
-    assert.equal(f.text.messages.length, 0);
-    f.backend(async () => ({ reply: 'Hey! What are we exploring today?', memory_revision: 0 }));
-    await act(async () => { await f.text.greet('a'); });
-    assert.equal(f.calls.at(-1)[1].length, 1);
-    assert.equal(f.text.messages[0].text, 'Hey! What are we exploring today?');
   } finally { await f.close(); }
 });
 
@@ -132,7 +105,7 @@ test('fresh check-ins rotate public cues, isolate accounts, and reopen the exact
     assert.equal(f.text.historyFor('a').length, 2);
     await act(async () => { f.text.selectConversation(firstID); });
     assert.equal(f.text.messages.find(m => m.role === 'user').text, 'Private interview details');
-    await act(async () => { await f.voice.sendVoice('Continue', 'a', new AbortController().signal); });
+    await act(async () => { await f.text.send('Continue', 'a'); });
     assert.ok(f.calls.at(-1)[1].some(m => m.content === 'Private interview details'));
     await f.switchAccount();
     await act(async () => { await f.text.greet('b'); });
@@ -179,7 +152,7 @@ test('cancelled or stale greetings cannot appear in the next conversation', asyn
     f.backend(() => pending.promise);
     const controller = new AbortController();
     let greeting;
-    await act(async () => { greeting = f.voice.greet('a', 'en-NG', controller.signal); });
+    await act(async () => { greeting = f.text.greet('a', 'en-NG', controller.signal); });
     await act(async () => { controller.abort(); pending.resolve({ reply: 'Late greeting', memory_revision: 0 }); await greeting; });
     assert.equal(f.text.messages.length, 0);
     assert.equal(f.text.isThinking, false);
@@ -189,40 +162,29 @@ test('cancelled or stale greetings cannot appear in the next conversation', asyn
   } finally { await f.close(); }
 });
 
-test('voice turns preserve the explicitly selected language through shared chat',async()=>{
-  const f=await fixture();
-  try{
-    await act(async()=>{await f.voice.sendVoice('Hello','a',new AbortController().signal,'en-GB');});
-    assert.equal(f.calls.at(-1)[4],'voice');
-    assert.equal(f.calls.at(-1)[6],'en-GB');
-  }finally{await f.close();}
-});
-
-test('interrupting a partial stream preserves the user turn, spoken prefix and valid memory boundary',async()=>{
-  const f=await fixture();const held=deferred();let sending;
+test('an incomplete streamed text reply stays visible and is excluded from future context', async () => {
+  const f = await fixture();
   try {
-    await act(async()=>{await f.text.send('My project is PADI.','a');});
-    f.backend(async(_token,_messages,_revision,_signal,_delivery,_voiceContext,_language,onText)=>{
-      onText?.('Your project is PADI. We can discuss ');
-      return held.promise;
+    await act(async () => { await f.text.send('My project is PADI.', 'a'); });
+    f.backend(async (_token, _messages, _revision, _signal, onText) => {
+      onText('Part of the reply');
+      throw new Error('Stream interrupted');
     });
-    const controller=new AbortController();
-    await act(async()=>{sending=f.voice.sendVoice('Tell me about our project.','a',controller.signal);});
-    const partial=f.voice.messages.at(-1);
-    await act(async()=>{f.voice.delivered(partial.id,'Your project is PADI.',true,'a');controller.abort();await sending;});
-    assert.equal(f.text.messages.at(-1).backendChat,true);
-    assert.equal(f.text.messages.at(-1).memoryRevision,7);
-    f.backend(async()=>({reply:'We can discuss the next step.',memory_revision:7}));
-    await act(async()=>{await f.voice.sendVoice('Continue.','a',new AbortController().signal);});
-    const request=f.calls.at(-1);
-    assert.ok(request[1].some(message=>message.content==='Tell me about our project.'));
-    assert.deepEqual(request[5],{interrupted_reply:'Your project is PADI. We can discuss ',spoken_prefix:'Your project is PADI.'});
-    held.resolve({reply:'Stale old continuation.',memory_revision:7});
-    assert.equal(f.text.messages.at(-1).text,'We can discuss the next step.');
-  }finally{held.resolve({reply:'Discarded.',memory_revision:7});await f.close();}
+    await act(async () => {
+      const result = await f.text.sendStreamingText('Tell me more.', 'a', new AbortController().signal, () => {});
+      assert.equal(result.status, 'failed');
+    });
+    const partial = f.text.messages.at(-1);
+    assert.equal(partial.text, 'Part of the reply');
+    assert.equal(partial.partial, true);
+    assert.equal(partial.memoryRevision, 7);
+    f.backend(async () => ({ reply: 'Another reply.', memory_revision: 7 }));
+    await act(async () => { await f.text.send('Try again.', 'a'); });
+    assert.deepEqual(f.calls.at(-1)[1].map(item => item.content), ['My project is PADI.', 'Real reply 😊', 'Try again.']);
+  } finally { await f.close(); }
 });
 
-test('text sends expose the exact committed reply for the speech integration', async () => {
+test('a text send returns the committed reply and its message ID', async () => {
   const f = await fixture();
   try {
     let result;
@@ -234,14 +196,14 @@ test('text sends expose the exact committed reply for the speech integration', a
   } finally { await f.close(); }
 });
 
-test('a pending voice send blocks competing text sends and cancellation removes both pending messages', async () => {
+test('a pending streamed reply blocks competing sends and cancellation removes both pending messages', async () => {
   const f = await fixture();
   const pending = deferred();
   f.backend(() => pending.promise);
   const controller = new AbortController();
   try {
     let sending;
-    await act(async () => { sending = f.voice.sendVoice('Question', 'a', controller.signal); });
+    await act(async () => { sending = f.text.sendStreamingText('Question', 'a', controller.signal, () => {}); });
     await act(async () => { assert.equal(await f.text.send('Competing', 'a'), 'ignored'); });
     assert.equal(f.calls.length, 1);
     await act(async () => { controller.abort(); pending.resolve({ reply: 'Late private answer', memory_revision: 7 }); assert.equal((await sending).status, 'ignored'); });
@@ -266,18 +228,6 @@ test('stale expired response cannot sign out the next account or reuse old conte
   } finally { await f.close(); }
 });
 
-test('speech progress cannot annotate another account’s reply',async()=>{
-  const f=await fixture();
-  try{
-    let result;
-    await act(async()=>{result=await f.voice.sendVoice('Hello','a',new AbortController().signal);});
-    await act(async()=>{f.voice.delivered(result.messageID,'Private old words',true,'b');});
-    assert.equal(f.voice.messages.at(-1).voiceSpokenText,undefined);
-    await act(async()=>{f.voice.delivered(result.messageID,'Real reply',true,'a');});
-    assert.equal(f.voice.messages.at(-1).voiceSpokenText,'Real reply');
-  }finally{await f.close();}
-});
-
 test('response feedback sends only a rating for the owning account and updates its reply', async () => {
   const f = await fixture();
   try {
@@ -288,7 +238,7 @@ test('response feedback sends only a rating for the owning account and updates i
     assert.deepEqual(f.feedbackCalls, [['a-token', messageID, 'liked_humour']]);
     assert.equal(f.text.messages.at(-1).responseFeedback, 'liked_humour');
     await f.switchAccount();
-    await assert.rejects(f.voice.rateResponse(messageID, 'not_helpful'), /Sign in to rate/);
+    await assert.rejects(f.text.rateResponse(messageID, 'not_helpful'), /Sign in to rate/);
     assert.equal(f.feedbackCalls.length, 1);
     assert.equal(replyID, 'sent');
   } finally { await f.close(); }

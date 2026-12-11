@@ -50,14 +50,6 @@ async function runningBackend(backendPort, needsDatabase) {
   return matches;
 }
 
-async function runningVoiceService(voicePort) {
-  try {
-    const response=await fetch(`http://127.0.0.1:${voicePort}/health`,{signal:AbortSignal.timeout(1500),redirect:'error'});
-    if(!response.ok || (await response.json()).service!=='padi-python-voice') throw new Error('wrong service');
-    return true;
-  } catch { return false; }
-}
-
 function signal(child, name) {
   if (!child.pid) return;
   try {
@@ -132,8 +124,7 @@ try {
   } else {
     const frontendValues = environment('frontend');
     const frontendEnv = { ...frontendValues, ...process.env };
-    // Server credentials never go to Expo. Python receives its own explicitly
-    // scoped voice-service subset below; Go keeps the backend configuration.
+    // Keep server credentials out of the Expo environment.
     for (const name of Object.keys(backendValues)) {
       if (!name.startsWith('EXPO_PUBLIC_')) delete frontendEnv[name];
     }
@@ -159,38 +150,6 @@ try {
       ]);
     }
     if (!stopping) {
-      if(backendEnv.PADI_PYTHON_VOICE_ENABLED==='true' || backendEnv.PADI_STT_ENABLED==='true') {
-        const voicePort=port(backendEnv.PADI_PYTHON_VOICE_PORT||'8090','PADI_PYTHON_VOICE_PORT');
-        if(voicePort===backendPort || voicePort===frontendPort) throw new Error('Python voice needs its own port.');
-        const voiceEnv={PATH:process.env.PATH,PYTHONUNBUFFERED:'1',
-          PADI_PYTHON_VOICE_ENGINE:backendEnv.PADI_PYTHON_VOICE_ENGINE||'local',
-          PADI_PYTHON_VOICE_ENABLED:backendEnv.PADI_PYTHON_VOICE_ENABLED||'false',PADI_PYTHON_VOICE_PORT:String(voicePort),PADI_VOICE_SERVICE_TOKEN:backendEnv.PADI_VOICE_SERVICE_TOKEN,
-          PADI_STT_ENABLED:backendEnv.PADI_STT_ENABLED||'false',
-          PADI_VOICE_MODEL:backendEnv.PADI_VOICE_MODEL||'gemini-3.1-flash-tts-preview',
-          ...(backendEnv.PADI_VOICE_FALLBACK_MODEL !== undefined ? {PADI_VOICE_FALLBACK_MODEL:backendEnv.PADI_VOICE_FALLBACK_MODEL} : {}),
-          PADI_VOICE_DEFAULT_ID:backendEnv.PADI_VOICE_DEFAULT_ID||'',
-          PADI_AI_FREE_ACCOUNT_CONFIRMED:backendEnv.PADI_AI_FREE_ACCOUNT_CONFIRMED,
-          PADI_DISABLE_ALL_LIMITS:backendEnv.PADI_DISABLE_ALL_LIMITS||'false',
-          ...((backendEnv.PADI_PYTHON_VOICE_ENGINE||'local')==='gemini' ? {GEMINI_API_KEY:backendEnv.GEMINI_API_KEY,GROQ_API_KEY:backendEnv.GROQ_API_KEY} : {})};
-        for(const name of ['PADI_STT_MODEL','PADI_STT_MODEL_PATH','PADI_STT_WORKERS','PADI_STT_THREADS','PADI_STT_TIMEOUT_SECONDS','PADI_LIVE_STT_MODEL_PATH','PADI_NIGERIAN_VOICE_DIR','PADI_NIGERIAN_VOICE_DEVICE']) {
-          if(backendEnv[name]!==undefined) voiceEnv[name]=backendEnv[name];
-        }
-        for(const name of ['SystemRoot','WINDIR','SSL_CERT_FILE','SSL_CERT_DIR','HTTPS_PROXY','HTTP_PROXY','NO_PROXY']) {
-          if(process.env[name]) voiceEnv[name]=process.env[name];
-        }
-        if (await runningVoiceService(voicePort)) {
-          console.log('Using the Python voice service already running.');
-        } else {
-          const python = backendEnv.PADI_VOICE_PYTHON || join(root, 'services', 'voice', '.venv',
-            process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-          if (!existsSync(python)) {
-            throw new Error(backendEnv.PADI_VOICE_PYTHON
-              ? 'The PADI_VOICE_PYTHON interpreter is missing. Update its path, or remove the override and run npm run setup:voice.'
-              : 'This checkout needs its Python voice environment. Run npm run setup:voice once from the project root, then run npm run dev.');
-          }
-          launch('Python voice', python, ['app.py'], 'services/voice', voiceEnv);
-        }
-      }
       if (backendRunning) console.log('Using the My PADI backend already running on this port.');
       else launch('Go backend', 'go', ['run', './cmd/api'], 'backend', backendEnv);
       if (frontendRunning) console.log(`Using this PADI project's Expo server already running at http://localhost:${frontendPort}.`);

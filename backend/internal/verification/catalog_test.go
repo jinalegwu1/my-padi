@@ -129,8 +129,8 @@ func TestGroqAndMistralCatalogsDistinguishTextCapabilities(t *testing.T) {
 		provider string
 		body     string
 	}{
-		{ai.ProviderGroq, `{"data":[{"id":"chat","context_window":8192,"active":true},{"id":"audio","context_window":0,"active":true},{"id":"whisper-large-v3","context_window":448,"active":true},{"id":"canopylabs/orpheus-v1-english","context_window":8192,"active":true},{"id":"inactive","context_window":8192,"active":false}]}`},
-		{ai.ProviderMistral, `{"data":[{"id":"chat","capabilities":{"completion_chat":true}},{"id":"audio","capabilities":{"completion_chat":false}}]}`},
+		{ai.ProviderGroq, `{"data":[{"id":"chat","context_window":8192,"active":true},{"id":"non-chat","context_window":0,"active":true},{"id":"whisper-large-v3","context_window":448,"active":true},{"id":"canopylabs/orpheus-v1-english","context_window":8192,"active":true},{"id":"inactive","context_window":8192,"active":false}]}`},
+		{ai.ProviderMistral, `{"data":[{"id":"chat","capabilities":{"completion_chat":true}},{"id":"non-chat","capabilities":{"completion_chat":false}}]}`},
 	}
 	for _, current := range cases {
 		t.Run(current.provider, func(t *testing.T) {
@@ -144,11 +144,11 @@ func TestGroqAndMistralCatalogsDistinguishTextCapabilities(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !models["chat"].SupportsText || models["audio"].SupportsText {
+			if !models["chat"].SupportsText || models["non-chat"].SupportsText {
 				t.Errorf("unexpected text capabilities: %+v", models)
 			}
 			if models["whisper-large-v3"].SupportsText || models["canopylabs/orpheus-v1-english"].SupportsText {
-				t.Error("speech models classified as chat models")
+				t.Error("non-chat model classified as a chat model")
 			}
 			if _, exists := models["inactive"]; exists {
 				t.Error("inactive model listed as available")

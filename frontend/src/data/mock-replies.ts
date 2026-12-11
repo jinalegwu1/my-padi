@@ -233,19 +233,3 @@ export function buildReplyMessage(reply: Reply): Message {
     visual: reply.visual,
   };
 }
-
-/** Lines PADI "speaks" in the simulated voice session. */
-export const VOICE_SCRIPT: { user: string; padi: string }[] = [
-  {
-    user: 'Hey PADI, can you help me understand something?',
-    padi: 'Of course. I’m listening — take your time and tell me what you’re working on.',
-  },
-  {
-    user: 'I want to explain photosynthesis to my little cousin.',
-    padi: 'Nice one. Plants are like tiny kitchens: they take in sunlight, water and air, and cook their own food. The green colour, chlorophyll, is the chef.',
-  },
-  {
-    user: 'That’s a good way to put it.',
-    padi: 'I’m glad it helps. Want me to turn that into three simple sentences you can say out loud?',
-  },
-];

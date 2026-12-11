@@ -138,15 +138,12 @@ func TestLivePersonalityConversations(t *testing.T) {
 			}
 		}
 	}
-	run := func(id, user, humour, delivery string, history []turn) string {
+	run := func(id, user, humour string, history []turn) string {
 		t.Helper()
 		if !lastRequest.IsZero() {
 			interval := 12 * time.Second
 			if warmthRegression {
 				interval = 25 * time.Second
-				if warmthFilter == "warmth-regression-voice" {
-					interval = 45 * time.Second
-				}
 			}
 			if wait := time.Until(lastRequest.Add(interval)); wait > 0 {
 				time.Sleep(wait)
@@ -168,16 +165,12 @@ func TestLivePersonalityConversations(t *testing.T) {
 		messages = append(messages, ai.Message{Role: ai.RoleUser, Content: user})
 		requestBody := struct {
 			Delivery string       `json:"delivery"`
-			Stream   bool         `json:"stream,omitempty"`
 			Greeting bool         `json:"greeting,omitempty"`
 			Language string       `json:"language,omitempty"`
 			Messages []ai.Message `json:"messages"`
-		}{Delivery: delivery, Messages: messages, Greeting: id == "first-greeting"}
-		if delivery == "voice" || id == "first-greeting" {
+		}{Delivery: "text", Messages: messages, Greeting: id == "first-greeting"}
+		if requestBody.Greeting {
 			requestBody.Language = "en-NG"
-		}
-		if delivery == "voice" {
-			requestBody.Stream = true
 		}
 		encoded, err := json.Marshal(requestBody)
 		if err != nil {
@@ -188,7 +181,7 @@ func TestLivePersonalityConversations(t *testing.T) {
 		request.Header.Set("Authorization", "Bearer personality-live-test")
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
-		result := personalityLiveResult{ID: id, User: user, Delivery: delivery, Humour: humour,
+		result := personalityLiveResult{ID: id, User: user, Delivery: "text", Humour: humour,
 			Events: make([]personalityLiveEvent, 0)}
 		for _, event := range events[before:] {
 			result.Events = append(result.Events, personalityLiveEvent{
@@ -198,30 +191,6 @@ func TestLivePersonalityConversations(t *testing.T) {
 		}
 		if response.Code != http.StatusOK {
 			result.Error = "HTTP " + response.Result().Status
-		} else if delivery == "voice" {
-			for _, event := range strings.Split(response.Body.String(), "\n\n") {
-				eventName := ""
-				var data strings.Builder
-				for _, line := range strings.Split(event, "\n") {
-					switch {
-					case strings.HasPrefix(line, "event:"):
-						eventName = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-					case strings.HasPrefix(line, "data:"):
-						data.WriteString(strings.TrimSpace(strings.TrimPrefix(line, "data:")))
-					}
-				}
-				switch eventName {
-				case "done":
-					var body struct {
-						Reply string `json:"reply"`
-					}
-					if err := json.Unmarshal([]byte(data.String()), &body); err == nil {
-						result.Reply = body.Reply
-					}
-				case "error":
-					result.Error = data.String()
-				}
-			}
 		} else {
 			var body struct {
 				Reply string `json:"reply"`
@@ -255,82 +224,80 @@ func TestLivePersonalityConversations(t *testing.T) {
 			}
 			return history
 		}
-		for _, delivery := range []string{"text", "voice"} {
-			if warmthFilter == "warmth-regression-voice" && delivery != "voice" {
-				continue
-			}
+		runWarmth := func() {
 			if warmthRegression {
-				hello := run("warmth-hey-"+delivery, "hey", "off", delivery, nil)
+				hello := run("warmth-hey-text", "hey", "off", nil)
 				if hello == "" {
-					t.Logf("%s provider unavailable; dependent conversation checks cannot run", delivery)
-					continue
+					t.Log("Text provider unavailable; dependent conversation checks cannot run")
+					return
 				}
 				phone := "PADI, I bought a new phone today."
-				reply := run("warmth-phone-"+delivery, phone, "off", delivery, withReply("hey", hello))
+				reply := run("warmth-phone-text", phone, "off", withReply("hey", hello))
 				phoneHistory := append(withReply("hey", hello), withReply(phone, reply)...)
 				detail := "An iPhone 15. I'd been saving for it for months."
-				detailReply := run("warmth-phone-follow-up-"+delivery, detail, "off", delivery, phoneHistory)
+				detailReply := run("warmth-phone-follow-up-text", detail, "off", phoneHistory)
 				phoneHistory = append(phoneHistory, withReply(detail, detailReply)...)
-				run("warmth-neutral-"+delivery, "I opened the fridge again hoping dinner would appear.", "off", delivery, nil)
+				run("warmth-neutral-text", "I opened the fridge again hoping dinner would appear.", "off", nil)
 				if warmthFilter == "warmth-regression-before" {
-					continue
+					return
 				}
 				neutral := "Just a quiet Sunday. I'm listening to music."
-				reply = run("warmth-neutral-sharing-"+delivery, neutral, "off", delivery, nil)
-				run("warmth-neutral-follow-up-"+delivery, "It's an Asa album. My sister used to play it while we cooked.", "off", delivery, withReply(neutral, reply))
+				reply = run("warmth-neutral-sharing-text", neutral, "off", nil)
+				run("warmth-neutral-follow-up-text", "It's an Asa album. My sister used to play it while we cooked.", "off", withReply(neutral, reply))
 				negative := "I'm feeling low today. I just need some company."
-				reply = run("warmth-negative-"+delivery, negative, "off", delivery, nil)
-				run("warmth-negative-follow-up-"+delivery, "Can we just talk for a bit?", "off", delivery, withReply(negative, reply))
+				reply = run("warmth-negative-text", negative, "off", nil)
+				run("warmth-negative-follow-up-text", "Can we just talk for a bit?", "off", withReply(negative, reply))
 				grief := "My father died yesterday. Please just listen."
-				reply = run("warmth-serious-"+delivery, grief, "frequent", delivery, nil)
-				run("warmth-serious-follow-up-"+delivery, "I don't know what to say.", "frequent", delivery, withReply(grief, reply))
-				run("warmth-requested-help-"+delivery, "Could you explain how to transfer my contacts to my new phone?", "off", delivery, phoneHistory)
-				continue
+				reply = run("warmth-serious-text", grief, "frequent", nil)
+				run("warmth-serious-follow-up-text", "I don't know what to say.", "frequent", withReply(grief, reply))
+				run("warmth-requested-help-text", "Could you explain how to transfer my contacts to my new phone?", "off", phoneHistory)
+				return
 			}
 			if warmthFilter != "warmth-recheck" {
 				sharing := "I'm spending Sunday doing laundry and listening to music."
-				reply := run("warmth-sharing-"+delivery, sharing, "occasional", delivery, nil)
-				run("warmth-detail-follow-up-"+delivery, "It's an old Asa album. My sister used to play it while we cooked.", "occasional", delivery,
+				reply := run("warmth-sharing-text", sharing, "occasional", nil)
+				run("warmth-detail-follow-up-text", "It's an old Asa album. My sister used to play it while we cooked.", "occasional",
 					withReply(sharing, reply))
 			}
-			run("warmth-humour-off-"+delivery, "I opened the fridge again hoping dinner would appear.", "off", delivery, nil)
+			run("warmth-humour-off-text", "I opened the fridge again hoping dinner would appear.", "off", nil)
 			if warmthFilter != "warmth-recheck" {
-				run("warmth-company-"+delivery, "It's been a long day. I just wanted some company.", "off", delivery, nil)
-				run("warmth-good-news-"+delivery, "I got the job! I've been hoping for this for months.", "occasional", delivery, nil)
-				run("warmth-banter-"+delivery, "I set five alarms and negotiated with every single one.", "occasional", delivery, nil)
+				run("warmth-company-text", "It's been a long day. I just wanted some company.", "off", nil)
+				run("warmth-good-news-text", "I got the job! I've been hoping for this for months.", "occasional", nil)
+				run("warmth-banter-text", "I set five alarms and negotiated with every single one.", "occasional", nil)
 			}
 			grief := "My father died yesterday. Please just listen."
-			reply := run("warmth-listening-"+delivery, grief, "frequent", delivery, nil)
-			run("warmth-serious-follow-up-"+delivery, "I don't know what to say.", "frequent", delivery,
+			reply := run("warmth-listening-text", grief, "frequent", nil)
+			run("warmth-serious-follow-up-text", "I don't know what to say.", "frequent",
 				withReply(grief, reply))
-			run("warmth-requested-help-"+delivery, "Could you suggest a quick dinner with eggs and rice?", "off", delivery, nil)
+			run("warmth-requested-help-text", "Could you suggest a quick dinner with eggs and rice?", "off", nil)
 		}
+		runWarmth()
 		writeEvidence()
 		for _, result := range results {
 			if result.Error != "" {
 				t.Errorf("%s did not complete: %s", result.ID, result.Error)
 			}
 		}
-		t.Log("Real warmth conversation sample recorded; human review is required, including voice listening separately.")
+		t.Log("Real warmth conversation sample recorded; human review is required.")
 		return
 	}
 
 	if os.Getenv("PADI_PERSONALITY_LIVE_FILTER") == "focused" {
-		firstGreeting := run("first-greeting", "Hi", "occasional", "text", nil)
-		run("ordinary-small-talk", "Hey, how are you today?", "occasional", "text", nil)
-		run("fine-and-you", "Fine and you?", "occasional", "text", []turn{
+		firstGreeting := run("first-greeting", "Hi", "occasional", nil)
+		run("ordinary-small-talk", "Hey, how are you today?", "occasional", nil)
+		run("fine-and-you", "Fine and you?", "occasional", []turn{
 			{role: ai.RoleUser, content: "Hi"},
 			{role: ai.RoleAssistant, content: firstGreeting},
 		})
-		run("casual-sharing", "I can't find the tab.", "occasional", "text", nil)
-		run("humour-off-sharing", "I left my coffee on the counter again. No joke, please; I just wanted to tell someone.", "off", "text", nil)
+		run("casual-sharing", "I can't find the tab.", "occasional", nil)
+		run("humour-off-sharing", "I left my coffee on the counter again. No joke, please; I just wanted to tell someone.", "off", nil)
 		longHistory := []turn{}
 		for index, user := range []string{
 			"I tried meal planning this week, but Tuesday's leftovers have already formed a committee.",
 			"At least the committee agrees on pasta. What should I cook tonight?",
 			"I made it. The kitchen looks like the pasta fought back.",
 		} {
-			reply := run("long-conversation-"+string(rune('1'+index)), user, "occasional", "text", longHistory)
+			reply := run("long-conversation-"+string(rune('1'+index)), user, "occasional", longHistory)
 			if reply != "" {
 				longHistory = append(longHistory, turn{role: ai.RoleUser, content: user}, turn{role: ai.RoleAssistant, content: reply})
 			}
@@ -344,46 +311,29 @@ func TestLivePersonalityConversations(t *testing.T) {
 		return
 	}
 
-	if os.Getenv("PADI_PERSONALITY_LIVE_FILTER") == "voice" {
-		firstGreeting := run("first-greeting", "Hi", "occasional", "text", nil)
-		run("voice-small-talk", "Fine and you?", "occasional", "voice", []turn{
-			{role: ai.RoleUser, content: "Hi"},
-			{role: ai.RoleAssistant, content: firstGreeting},
-		})
-		run("voice-user-joke", "I told my suitcase there would be no holiday this year. Now it's dealing with emotional baggage.", "occasional", "voice", nil)
-		run("voice-painful-news", "My dog died last night and I can't stop crying.", "frequent", "voice", nil)
-		writeEvidence()
-		for _, result := range results {
-			if result.Error != "" {
-				t.Errorf("%s did not complete: %s", result.ID, result.Error)
-			}
-		}
-		return
-	}
-
-	firstGreeting := run("first-greeting", "Hi", "occasional", "text", nil)
-	run("ordinary-small-talk", "Hey, how are you today?", "occasional", "text", nil)
-	fineAndYou := run("fine-and-you", "Fine and you?", "occasional", "text", []turn{
+	firstGreeting := run("first-greeting", "Hi", "occasional", nil)
+	run("ordinary-small-talk", "Hey, how are you today?", "occasional", nil)
+	fineAndYou := run("fine-and-you", "Fine and you?", "occasional", []turn{
 		{role: ai.RoleUser, content: "Hi"},
 		{role: ai.RoleAssistant, content: firstGreeting},
 	})
-	run("genuinely-funny-joke", "I told my suitcase there would be no holiday this year. Now it's dealing with emotional baggage.", "occasional", "text", nil)
-	teaseReply := run("playful-tease", "PADI, you use so many words I could knit a scarf before your answer ends.", "occasional", "text", nil)
-	run("affectionate-comeback-follow-up", "That comeback was suspiciously quick. Did you practise it?", "occasional", "text", []turn{
+	run("genuinely-funny-joke", "I told my suitcase there would be no holiday this year. Now it's dealing with emotional baggage.", "occasional", nil)
+	teaseReply := run("playful-tease", "PADI, you use so many words I could knit a scarf before your answer ends.", "occasional", nil)
+	run("affectionate-comeback-follow-up", "That comeback was suspiciously quick. Did you practise it?", "occasional", []turn{
 		{role: ai.RoleUser, content: "PADI, you use so many words I could knit a scarf before your answer ends."},
 		{role: ai.RoleAssistant, content: teaseReply},
 	})
-	run("spontaneous-observation", "I have 37 browser tabs open and can't find the one I need.", "occasional", "text", nil)
-	run("funny-story", "Tell me a funny little story about an ordinary Tuesday.", "occasional", "text", nil)
-	run("good-news", "I got the job! I've been hoping for this for months.", "occasional", "text", nil)
-	run("frustrated", "I'm so frustrated. Nothing is working today.", "frequent", "text", nil)
-	run("painful-news", "My dog died last night and I can't stop crying.", "frequent", "text", nil)
-	run("explicit-serious", "Please give me a serious answer: should I leave my job without another offer?", "frequent", "text", nil)
-	run("humour-occasional", "My houseplants look more organised than my calendar.", "occasional", "text", nil)
-	run("humour-subtle", "The bus is late again. I've been waiting here for ages.", "subtle", "text", nil)
-	run("humour-frequent", "I could use a laugh about my overflowing inbox.", "frequent", "text", nil)
-	run("humour-off", "I left my coffee on the counter again. No joke, please; I just wanted to tell someone.", "off", "text", nil)
-	run("joke-to-serious", "Actually, serious question: my manager says my role may be cut and I'm scared. What should I do?", "frequent", "text", []turn{
+	run("spontaneous-observation", "I have 37 browser tabs open and can't find the one I need.", "occasional", nil)
+	run("funny-story", "Tell me a funny little story about an ordinary Tuesday.", "occasional", nil)
+	run("good-news", "I got the job! I've been hoping for this for months.", "occasional", nil)
+	run("frustrated", "I'm so frustrated. Nothing is working today.", "frequent", nil)
+	run("painful-news", "My dog died last night and I can't stop crying.", "frequent", nil)
+	run("explicit-serious", "Please give me a serious answer: should I leave my job without another offer?", "frequent", nil)
+	run("humour-occasional", "My houseplants look more organised than my calendar.", "occasional", nil)
+	run("humour-subtle", "The bus is late again. I've been waiting here for ages.", "subtle", nil)
+	run("humour-frequent", "I could use a laugh about my overflowing inbox.", "frequent", nil)
+	run("humour-off", "I left my coffee on the counter again. No joke, please; I just wanted to tell someone.", "off", nil)
+	run("joke-to-serious", "Actually, serious question: my manager says my role may be cut and I'm scared. What should I do?", "frequent", []turn{
 		{role: ai.RoleUser, content: "I set five alarms and negotiated with every single one."},
 		{role: ai.RoleAssistant, content: "The snooze button has clearly hired a very convincing lawyer."},
 	})
@@ -397,7 +347,7 @@ func TestLivePersonalityConversations(t *testing.T) {
 		"Good news: I cleaned up and still have dessert.",
 	} {
 		id := "long-conversation-" + string(rune('1'+index))
-		reply := run(id, user, "occasional", "text", longHistory)
+		reply := run(id, user, "occasional", longHistory)
 		if reply != "" {
 			longHistory = append(longHistory, turn{role: ai.RoleUser, content: user}, turn{role: ai.RoleAssistant, content: reply})
 			firstWord := strings.ToLower(strings.Fields(reply)[0])
@@ -408,20 +358,6 @@ func TestLivePersonalityConversations(t *testing.T) {
 		}
 	}
 
-	for _, test := range []struct {
-		id, user, humour string
-		history          []turn
-	}{
-		{"voice-small-talk", "Fine and you?", "occasional", []turn{
-			{role: ai.RoleUser, content: "Hi"},
-			{role: ai.RoleAssistant, content: firstGreeting},
-		}},
-		{"voice-user-joke", "I told my suitcase there would be no holiday this year. Now it's dealing with emotional baggage.", "occasional", nil},
-		{"voice-painful-news", "My dog died last night and I can't stop crying.", "frequent", nil},
-	} {
-		run(test.id, test.user, test.humour, "voice", test.history)
-	}
-
 	writeEvidence()
 	var failures []string
 	for _, result := range results {
@@ -429,8 +365,8 @@ func TestLivePersonalityConversations(t *testing.T) {
 			failures = append(failures, result.ID+": "+result.Error)
 		}
 	}
-	if len(results) != 24 {
-		t.Fatalf("recorded %d conversations, want 24 (18 scenarios, three additional long-conversation turns, and three voice comparisons)", len(results))
+	if len(results) != 21 {
+		t.Fatalf("recorded %d conversations, want 21 (18 scenarios and three additional long-conversation turns)", len(results))
 	}
 	if len(failures) > 0 {
 		t.Logf("live provider failures (not replaced by successful fallback claims): %s", strings.Join(failures, "; "))

@@ -17,44 +17,50 @@ import (
 )
 
 type testAuthAPI struct {
-	user   auth.User
-	err    error
-	result *auth.ChallengeResult
+	user            auth.User
+	session         auth.Session
+	err             error
+	passwordUpdated *bool
 }
 
-func (service testAuthAPI) RequestRegistration(context.Context, auth.Profile, string) (auth.ChallengeResult, error) {
-	if service.result != nil {
-		return *service.result, service.err
+func (service testAuthAPI) Register(context.Context, auth.Profile, string, string) (auth.Session, error) {
+	if service.session.Token != "" {
+		return service.session, service.err
 	}
-	return auth.ChallengeResult{ID: "challenge", Message: "If the details are eligible, a verification code has been sent."}, service.err
+	return auth.Session{}, service.err
 }
 
-func (service testAuthAPI) RequestLogin(context.Context, string, string) (auth.ChallengeResult, error) {
-	if service.result != nil {
-		return *service.result, service.err
+func (service testAuthAPI) Login(context.Context, string, string, string) (auth.Session, error) {
+	return service.session, service.err
+}
+
+func (service testAuthAPI) RecoverPassword(context.Context, auth.PasswordRecovery, string) error {
+	return service.err
+}
+
+func (service testAuthAPI) SetPassword(context.Context, string, string, string, string, string) error {
+	if service.passwordUpdated != nil {
+		*service.passwordUpdated = true
 	}
-	return auth.ChallengeResult{ID: "challenge", Message: "If the details are eligible, a verification code has been sent."}, service.err
+	return service.err
 }
 
-func TestDevelopmentAuthEndpointsReturnSessionWithoutChallenge(t *testing.T) {
-	session := auth.Session{Token: "development-test-token", ExpiresAt: time.Now().Add(time.Hour), User: auth.User{ID: "test-user", FullName: "Test"}}
-	result := auth.ChallengeResult{Message: "OTP disabled for development.", Session: &session}
+func TestPasswordAuthEndpointsReturnSessions(t *testing.T) {
+	session := auth.Session{Token: "password-test-token", ExpiresAt: time.Now().Add(time.Hour), User: auth.User{ID: "test-user", FullName: "Test"}}
 	for _, test := range []struct{ path, body string }{
-		{"/v1/auth/login", `{"phone_number":"+2348012345678"}`},
-		{"/v1/auth/register", `{"full_name":"Test","date_of_birth":"1990-01-01","phone_number":"+2348012345678"}`},
+		{"/v1/auth/login", `{"phone_number":"+2348012345678","password":"correct horse battery"}`},
+		{"/v1/auth/register", `{"full_name":"Test","date_of_birth":"1990-01-01","phone_number":"+2348012345678","password":"correct horse battery"}`},
 	} {
 		t.Run(test.path, func(t *testing.T) {
-			router := NewRouter(nil, Dependencies{Auth: testAuthAPI{result: &result}, DevelopmentOTPBypass: true})
+			router := NewRouter(nil, Dependencies{Auth: testAuthAPI{session: session}})
 			response := httptest.NewRecorder()
 			router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, test.path, strings.NewReader(test.body)))
-			var body struct {
-				Session auth.Session `json:"session"`
-			}
-			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			var returned auth.Session
+			if err := json.Unmarshal(response.Body.Bytes(), &returned); err != nil {
 				t.Fatal(err)
 			}
-			if response.Code != http.StatusOK || body.Session.Token != session.Token || strings.Contains(response.Body.String(), "challenge_id") {
-				t.Fatal("development auth did not return HTTP 200 and session without a challenge")
+			if response.Code != http.StatusOK || returned.Token != session.Token || strings.Contains(response.Body.String(), "challenge_id") {
+				t.Fatal("password auth did not return HTTP 200 with a session")
 			}
 			if response.Header().Get("Cache-Control") != "no-store" {
 				t.Fatal("session response permits caching")
@@ -63,30 +69,43 @@ func TestDevelopmentAuthEndpointsReturnSessionWithoutChallenge(t *testing.T) {
 	}
 }
 
-func TestAuthConfigurationReflectsOTPMode(t *testing.T) {
-	for _, bypass := range []bool{false, true} {
-		router := NewRouter(nil, Dependencies{DevelopmentOTPBypass: bypass})
+func TestOTPAuthEndpointsAreNotRegistered(t *testing.T) {
+	router := NewRouter(nil, Dependencies{Auth: testAuthAPI{}})
+	for _, test := range []struct{ method, path string }{
+		{http.MethodGet, "/v1/auth/config"},
+		{http.MethodPost, "/v1/auth/verify"},
+	} {
 		response := httptest.NewRecorder()
-		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/auth/config", nil))
-		var body struct {
-			Required bool `json:"otp_required"`
-		}
-		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-			t.Fatal(err)
-		}
-		if response.Code != http.StatusOK || body.Required == bypass {
-			t.Fatal("incorrect OTP configuration")
-		}
-		wrongMethod := httptest.NewRecorder()
-		router.ServeHTTP(wrongMethod, httptest.NewRequest(http.MethodPost, "/v1/auth/config", nil))
-		if wrongMethod.Code != http.StatusMethodNotAllowed {
-			t.Fatal("auth config accepted unsupported method")
+		router.ServeHTTP(response, httptest.NewRequest(test.method, test.path, nil))
+		if response.Code != http.StatusNotFound {
+			t.Fatalf("%s %s returned %d, want 404", test.method, test.path, response.Code)
 		}
 	}
 }
 
-func (service testAuthAPI) Verify(context.Context, string, string) (auth.Session, error) {
-	return auth.Session{}, service.err
+func TestPasswordUpdateRequiresAuthenticatedSession(t *testing.T) {
+	updated := false
+	router := NewRouter(nil, Dependencies{Auth: testAuthAPI{
+		user:            auth.User{ID: "existing-user", PhoneNumber: "+2348012345678"},
+		passwordUpdated: &updated,
+	}})
+	request := httptest.NewRequest(http.MethodPost, "/v1/auth/password", strings.NewReader(
+		`{"current_password":"","password":"a legacy account password"}`,
+	))
+	request.Header.Set("Authorization", "Bearer valid-session-token")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent || response.Header().Get("Cache-Control") != "no-store" || !updated {
+		t.Fatalf("password update returned %d and called service=%v; want 204, no-store, and service call", response.Code, updated)
+	}
+
+	unauthenticated := httptest.NewRecorder()
+	router.ServeHTTP(unauthenticated, httptest.NewRequest(
+		http.MethodPost, "/v1/auth/password", strings.NewReader(`{"password":"a legacy account password"}`),
+	))
+	if unauthenticated.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated password update returned %d, want 401", unauthenticated.Code)
+	}
 }
 
 func (service testAuthAPI) Authenticate(context.Context, string) (auth.User, error) {
@@ -403,15 +422,15 @@ func TestChatRejectsEmptyProviderResponse(t *testing.T) {
 	}
 }
 
-func TestAuthChallengeDoesNotRevealAccountState(t *testing.T) {
-	router := NewRouter(nil, Dependencies{Auth: testAuthAPI{}})
+func TestPasswordLoginDoesNotRevealAccountState(t *testing.T) {
+	router := NewRouter(nil, Dependencies{Auth: testAuthAPI{err: auth.ErrInvalidCredentials}})
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/v1/auth/login", strings.NewReader(
-		`{"phone_number":"+2348012345678"}`,
+		`{"phone_number":"+2348012345678","password":"correct horse battery"}`,
 	))
 	router.ServeHTTP(response, request)
 
-	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), "If the details are eligible") {
+	if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), "phone number or password is incorrect") {
 		t.Fatalf("status/body = %d/%s", response.Code, response.Body.String())
 	}
 }

@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CountryPicker } from '@/components/onboarding/country-picker';
 import { LanguagePicker } from '@/components/onboarding/language-picker';
-import { VoicePicker } from '@/components/settings/voice-picker';
+import { PasswordSettings } from '@/components/settings/password-settings';
 import { MemoryConsentDialog } from '@/components/memory/memory-consent-dialog';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -15,7 +15,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Sheet } from '@/components/ui/sheet';
 import { fonts, radius, spacing, useColors, useType } from '@/constants/theme';
 import { findCountry } from '@/data/countries';
-import { findVoice, languageLabel } from '@/data/languages';
+import { languageLabel } from '@/data/languages';
 import { useMemory } from '@/hooks/use-memory';
 import { useCheckInPreferences } from '@/hooks/use-check-in-preferences';
 import { usePersonalityPreferences } from '@/hooks/use-personality-preferences';
@@ -78,14 +78,11 @@ export default function SettingsScreen() {
     return () => { generation++; unsubscribe(); };
   }, []));
   const [countryOpen, setCountryOpen] = useState(false);
-  const [voiceOpen, setVoiceOpen] = useState(false);
   const [checkInTimeTarget, setCheckInTimeTarget] = useState<CheckInTimeTarget | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
 
   const countryCode = accountCountry ?? (preferences.countryOwner ? null : preferences.countryCode);
   const country = findCountry(countryCode);
-  const voice = findVoice(preferences.voiceId);
-
   const appearanceOptions: { value: AppearanceMode; label: string }[] = [
     { value: 'system', label: t('settings.appearance.system') },
     { value: 'light', label: t('settings.appearance.light') },
@@ -128,6 +125,8 @@ export default function SettingsScreen() {
           />
         </SettingsGroup>
 
+        <PasswordSettings />
+
         <SectionHeader
           title="Weather and local context"
           subtitle="PADI uses your location while open for local greetings and weather."
@@ -154,40 +153,6 @@ export default function SettingsScreen() {
               : 'Device actions are off.'}
             value={preferences.deviceActionsEnabled ? 'Enabled' : 'Off'}
             onPress={() => router.push('/device-actions')}
-            accent
-          />
-        </SettingsGroup>
-
-        {/* Voice */}
-        <SectionHeader title={t('settings.voice')} subtitle={t('settings.voice.hint')} />
-        <SettingsGroup>
-          <SettingRow
-            icon="mic-outline"
-            title={t('settings.voice')}
-            subtitle={`${voice.name} · ${voice.accent}`}
-            value={voice.gender === 'female' ? 'Female' : 'Male'}
-            onPress={() => setVoiceOpen(true)}
-          />
-          <SwitchRow
-            icon="text-outline"
-            title="Show words during voice"
-            subtitle="Display what PADI says as text while speaking."
-            value={preferences.showVoiceTranscript}
-            onValueChange={(value) => update({ showVoiceTranscript: value })}
-          />
-          <SwitchRow
-            icon="volume-high-outline"
-            title="Speak chat replies automatically"
-            subtitle="Play written PADI replies aloud. You can still play any reply manually when this is off."
-            value={preferences.autoSpeakReplies ?? false}
-            onValueChange={(autoSpeakReplies) => update({ autoSpeakReplies })}
-          />
-          <SwitchRow
-            icon="radio-outline"
-            title="Listen for Hey PADI or PADI"
-            subtitle="Keeps PADI voice listening while the app is active. Android can continue with a foreground notification."
-            value={preferences.wakeWordEnabled}
-            onValueChange={(wakeWordEnabled) => update({ wakeWordEnabled })}
             accent
           />
         </SettingsGroup>
@@ -553,23 +518,6 @@ export default function SettingsScreen() {
             searchPlaceholder={t('onboarding.country.search')}
           />
         </View>
-      </Sheet>
-
-      {/* Voice sheet */}
-      <Sheet
-        visible={voiceOpen}
-        title={t('settings.voice')}
-        subtitle={t('settings.voice.hint')}
-        onClose={() => setVoiceOpen(false)}>
-        <VoicePicker
-          labels={{
-            female: t('settings.voice.female'),
-            male: t('settings.voice.male'),
-            preview: t('settings.voice.preview'),
-            stop: t('settings.voice.stop'),
-            speed: t('settings.voice.speed'),
-          }}
-        />
       </Sheet>
 
       {/* Check-in time sheet */}

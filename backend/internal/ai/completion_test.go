@@ -87,7 +87,7 @@ func TestCompletedRefusalRemainsACompleteResponse(t *testing.T) {
 	}
 }
 
-func TestVoiceProvidersRequireCompletedStreams(t *testing.T) {
+func TestProvidersRequireCompletedStreams(t *testing.T) {
 	t.Setenv("PADI_COMPLETION_KEY", "synthetic-key")
 	for _, provider := range []string{ProviderGroq, ProviderGemini} {
 		for _, scenario := range []string{"complete", "EOF", "length", "missing finish", "dangling clause", "missing DONE"} {
@@ -180,27 +180,27 @@ func (p *completionProvider) Stream(ctx context.Context, model ModelConfig, requ
 	return result, err
 }
 
-func TestCompletionRetryIsBoundedAndNeverMixesSpokenFragments(t *testing.T) {
+func TestCompletionRetryIsBoundedAndNeverMixesStreamedFragments(t *testing.T) {
 	for _, scenario := range []struct {
-		name                          string
-		voice, partial, alwaysLimited bool
-		calls                         int
+		name                           string
+		stream, partial, alwaysLimited bool
+		calls                          int
 	}{
 		{"text recovers", false, false, false, 2}, {"text remains capped", false, false, true, 2},
-		{"voice recovers before text", true, false, false, 2}, {"voice partial is interrupted", true, true, false, 1},
+		{"stream recovers before text", true, false, false, 2}, {"partial stream is interrupted", true, true, false, 1},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			provider := &completionProvider{alwaysLimited: scenario.alwaysLimited, emitPartial: scenario.partial}
 			limiter := &completionLimiter{}
-			router, err := NewRouterWithUsageLimiter([]ModelConfig{{ID: "main", Provider: ProviderGroq, Model: "openai/gpt-oss-20b"}}, map[string]Provider{ProviderGroq: provider}, RoutingConfig{PrimaryModel: "main", FastModel: "main", VoicePrimaryModel: "main", ApprovedFreeModels: []string{"groq:openai/gpt-oss-20b"}}, nil, limiter)
+			router, err := NewRouterWithUsageLimiter([]ModelConfig{{ID: "main", Provider: ProviderGroq, Model: "openai/gpt-oss-20b"}}, map[string]Provider{ProviderGroq: provider}, RoutingConfig{PrimaryModel: "main", FastModel: "main", ApprovedFreeModels: []string{"groq:openai/gpt-oss-20b"}}, nil, limiter)
 			if err != nil {
 				t.Fatal(err)
 			}
 			request := Request{MaxOutputTokens: 128, Messages: []Message{{Role: RoleUser, Content: "PADI, I bought a new phone today."}}}
 			var result Response
-			var spoken strings.Builder
-			if scenario.voice {
-				result, err = router.StreamVoice(context.Background(), request, func(delta string) error { spoken.WriteString(delta); return nil })
+			var output strings.Builder
+			if scenario.stream {
+				result, err = router.StreamText(context.Background(), request, func(delta string) error { output.WriteString(delta); return nil })
 			} else {
 				result, err = router.Generate(context.Background(), request)
 			}
@@ -217,8 +217,8 @@ func TestCompletionRetryIsBoundedAndNeverMixesSpokenFragments(t *testing.T) {
 			if scenario.calls == 2 && (provider.budgets[1] <= provider.budgets[0] || len(limiter.charged) != 2 || limiter.charged[0].OutputTokens != 128) {
 				t.Fatalf("retry budget or consumed usage lost: budgets=%v charged=%v", provider.budgets, limiter.charged)
 			}
-			if scenario.voice && !scenario.partial && spoken.String() != result.Content {
-				t.Fatalf("voice regenerated after visible text or mixed fragments: %q", spoken.String())
+			if scenario.stream && !scenario.partial && output.String() != result.Content {
+				t.Fatalf("stream regenerated after visible text or mixed fragments: %q", output.String())
 			}
 		})
 	}

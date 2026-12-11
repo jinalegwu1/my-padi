@@ -3,6 +3,7 @@
     "name": "My PADI",
     "slug": "my-padi",
     "version": "1.0.0",
+    "platforms": ["android", "ios", "web"],
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "mypadi",
@@ -11,8 +12,7 @@
       "bundleIdentifier": "com.mypadi.app",
       "supportsTablet": true,
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false,
-        "UIBackgroundModes": ["audio"]
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
@@ -20,12 +20,12 @@
       "permissions": [
         "android.permission.CALL_PHONE",
         "android.permission.ANSWER_PHONE_CALLS",
-        "android.permission.READ_PHONE_STATE",
-        "android.permission.MODIFY_AUDIO_SETTINGS"
+        "android.permission.READ_PHONE_STATE"
       ],
       "predictiveBackGestureEnabled": false
     },
     "web": {
+      "bundler": "metro",
       "output": "single"
     },
     "plugins": [
@@ -45,16 +45,7 @@
         }
       ],
       "expo-secure-store",
-      "expo-notifications",
-      [
-        "expo-audio",
-        {
-          "microphonePermission": "Allow My PADI to listen during a voice conversation. Speaking turns are sent for transcription automatically when you finish talking. Pause or End closes the microphone.",
-          "recordAudioAndroid": true,
-          "enableBackgroundRecording": false,
-          "enableBackgroundPlayback": false
-        }
-      ]
+      "expo-notifications"
     ],
     "experiments": {
       "typedRoutes": true

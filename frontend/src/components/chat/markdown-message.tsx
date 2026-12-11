@@ -16,7 +16,7 @@ const rules: RenderRules = {
 };
 
 export const MarkdownMessage = memo(function MarkdownMessage({ text }: { text: string }) {
-  const colors = useColors();
+  const colors = useColors('chat');
   const type = useType();
   const heading = { fontFamily: fonts.bold, marginTop: spacing.sm, marginBottom: spacing.xs };
   const code = {

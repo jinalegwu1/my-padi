@@ -26,23 +26,26 @@ test('an unused port starts normally while an unrelated or unreadable port fails
   ]) await assert.rejects(runningFrontend(8081, '/tmp/padi/frontend', request), /port|Port/);
 });
 
-test('reuse checks actual auth configuration and preflight for the selected origins', async () => {
+test('reuse checks the authenticated chat preflight and API health for each web origin', async () => {
   const calls = [];
   await verifyBrowserAccess('http://127.0.0.1:8080', ['http://localhost:8081', 'http://127.0.0.1:8081'], async (url, options) => {
     calls.push({ url, options });
     const headers = { 'Access-Control-Allow-Origin': options.headers.Origin };
     return options.method === 'OPTIONS' ? new Response(null, { status: 204, headers }) :
-      Response.json({ otp_required: false }, { headers });
+      Response.json({ status: 'ok', service: 'padi-api' }, { headers });
   });
-  assert.deepEqual(calls.map(call => call.options.method), ['OPTIONS', 'GET', 'OPTIONS', 'GET']);
-  assert.equal(calls[0].options.headers['Access-Control-Request-Headers'], 'content-type');
+  assert.deepEqual(calls.map(({ url, options }) => [options.method, new URL(url).pathname]), [
+    ['OPTIONS', '/v1/chat'], ['GET', '/health'], ['OPTIONS', '/v1/chat'], ['GET', '/health'],
+  ]);
+  assert.equal(calls[0].options.headers['Access-Control-Request-Method'], 'POST');
+  assert.equal(calls[0].options.headers['Access-Control-Request-Headers'], 'authorization, content-type');
 });
 
 test('the 8082 CORS failure is caught before Expo starts, without broadening allowed origins', async () => {
   await assert.rejects(verifyBrowserAccess('http://127.0.0.1:8080', ['http://localhost:8082'], async () =>
     Response.json({ error: 'origin_not_allowed' }, { status: 403 })), /does not allow.*8082.*Restart the backend/);
   await assert.rejects(verifyBrowserAccess('http://127.0.0.1:8080', ['http://localhost:8081'], async () =>
-    Response.json({ otp_required: false })), /does not allow/);
+    Response.json({ status: 'ok', service: 'padi-api' })), /does not allow/);
   await assert.rejects(verifyBrowserAccess('http://127.0.0.1:8080', ['http://localhost:8081'], async (_url, options) =>
-    Response.json({ otp_required: 'invalid' }, { headers: { 'Access-Control-Allow-Origin': options.headers.Origin } })), /invalid sign-in settings/);
+    Response.json({ status: 'ok', service: 'another-app' }, { headers: { 'Access-Control-Allow-Origin': options.headers.Origin } })), /invalid PADI health response/);
 });

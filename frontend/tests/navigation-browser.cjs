@@ -1,13 +1,12 @@
 // Real-router regression check: direct links/refreshes have no previous screen.
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright-core');
-const frontend = process.env.PADI_VOICE_FRONTEND_URL || 'http://localhost:8081';
+const frontend = process.env.PADI_FRONTEND_URL || 'http://localhost:8081';
 
 (async()=>{
   const browser = await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
   try {
     for (const [route,button,target,onboarded] of [
-      ['/voice','End chat','/chat',true],
       ['/weather','Go back','/chat',true],
       ['/auth','Back to chat','/chat',true],
       ['/onboarding/country','Back','/onboarding/welcome',false],
@@ -18,7 +17,7 @@ const frontend = process.env.PADI_VOICE_FRONTEND_URL || 'http://localhost:8081';
     ]) {
       const context=await browser.newContext({viewport:{width:430,height:900}});
       await context.addInitScript(onboarded=>{
-        localStorage.setItem('app:v1:preferences',JSON.stringify({onboarded,countryCode:'NG',languageCode:'en-NG',displayName:'Navigation check',appearance:'light',textScale:1,voiceId:'ada',voiceRate:1,reduceMotion:true}));
+        localStorage.setItem('app:v1:preferences',JSON.stringify({onboarded,countryCode:'NG',languageCode:'en-NG',displayName:'Navigation check',appearance:'light',textScale:1,reduceMotion:true}));
       },onboarded);
       const page=await context.newPage();
       const errors=[];

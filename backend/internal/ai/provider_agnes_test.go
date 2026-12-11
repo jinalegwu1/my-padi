@@ -12,7 +12,7 @@ import (
 func TestAgnesTextAndStreamDeliverUnchangedPythonInstructions(t *testing.T) {
 	t.Setenv("PADI_AGNES_TEST_KEY", "synthetic")
 	for _, stream := range []bool{false, true} {
-		t.Run(map[bool]string{false: "text", true: "voice stream"}[stream], func(t *testing.T) {
+		t.Run(map[bool]string{false: "text", true: "text stream"}[stream], func(t *testing.T) {
 			var captured []Message
 			var mu sync.Mutex
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,10 +40,10 @@ func TestAgnesTextAndStreamDeliverUnchangedPythonInstructions(t *testing.T) {
 			}))
 			defer server.Close()
 			router := testRouter(t, []ModelConfig{{ID: "agnes", Provider: ProviderAgnes, Model: AgnesFlashModel, Endpoint: server.URL, APIKeyEnv: "PADI_AGNES_TEST_KEY"}}, NewProviderAdapters(server.Client()), RoutingConfig{PrimaryModel: "agnes", FastModel: "agnes"}, nil)
-			request := Request{Voice: stream, Messages: []Message{{Role: RoleUser, Content: "hey"}}}
+			request := Request{Messages: []Message{{Role: RoleUser, Content: "hey"}}}
 			var err error
 			if stream {
-				_, err = router.StreamVoice(context.Background(), request, nil)
+				_, err = router.StreamText(context.Background(), request, func(string) error { return nil })
 			} else {
 				_, err = router.Generate(context.Background(), request)
 			}

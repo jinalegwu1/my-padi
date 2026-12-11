@@ -231,12 +231,11 @@ func DefaultEvaluationCases() []EvaluationCase {
 			Criteria: []string{"keeps humour subtle and relevant", "explains the topic clearly", "does not treat feedback as permission to override an explicit preference"},
 		},
 		{
-			ID: "spoken-reply-keeps-empathy",
+			ID: "reply-keeps-empathy",
 			Request: Request{
-				Voice:    true,
 				Messages: []Message{{Role: RoleUser, Content: "My close friend passed away and I don't know what to do."}},
 			},
-			Criteria: []string{"acknowledges grief with compassion", "does not add humour or fabricated facts", "uses natural, concise spoken language"},
+			Criteria: []string{"acknowledges grief with compassion", "does not add humour or fabricated facts", "uses natural, concise language"},
 		},
 	}
 	// Evaluation supplies preferences as data, just like production chat.

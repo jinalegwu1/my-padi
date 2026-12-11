@@ -57,7 +57,7 @@ func TestPythonPersonalityConfigurationReachesProvider(t *testing.T) {
 				t.Fatalf("Go changed exported trait %s", trait)
 			}
 		}
-		for _, delivery := range []string{"text", "voice", "StreamVoice"} {
+		for _, delivery := range []string{"text", "StreamText"} {
 			for _, scenario := range []struct {
 				name, text string
 				humour     personality.HumourPreference
@@ -71,25 +71,24 @@ func TestPythonPersonalityConfigurationReachesProvider(t *testing.T) {
 					router := testRouter(t,
 						[]ModelConfig{{ID: "main", Provider: ProviderGroq, Model: "openai/gpt-oss-20b", Endpoint: server.URL, APIKeyEnv: "PADI_TEST_PERSONALITY_KEY"}},
 						NewProviderAdapters(server.Client()),
-						RoutingConfig{PrimaryModel: "main", FastModel: "main", VoicePrimaryModel: "main"}, nil)
+						RoutingConfig{PrimaryModel: "main", FastModel: "main"}, nil)
 					p := personality.DefaultPreferences()
 					p.Humour = scenario.humour
 					request := Request{
-						Voice: delivery != "text",
 						Messages: []Message{{Role: RoleUser, Content: "I picked an album for Sunday."},
 							{Role: RoleAssistant, Content: "Which album?"}, {Role: RoleUser, Content: scenario.text}},
 						ConversationContext: &ConversationContext{Preferences: p},
 					}
 					var response Response
 					var err error
-					if delivery == "StreamVoice" {
-						var spoken strings.Builder
-						response, err = router.StreamVoice(context.Background(), request, func(delta string) error {
-							spoken.WriteString(delta)
+					if delivery == "StreamText" {
+						var output strings.Builder
+						response, err = router.StreamText(context.Background(), request, func(delta string) error {
+							output.WriteString(delta)
 							return nil
 						})
-						if err == nil && spoken.String() != "Hello." {
-							t.Fatalf("StreamVoice changed delivered text: %q", spoken.String())
+						if err == nil && output.String() != "Hello." {
+							t.Fatalf("StreamText changed delivered text: %q", output.String())
 						}
 					} else {
 						response, err = router.Generate(context.Background(), request)

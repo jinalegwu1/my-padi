@@ -19,7 +19,7 @@ type PadiDeviceModule = {
   addListener(name: string, callback: (event: { state: 'ringing' | 'offhook' | 'idle'; incomingNumber: string }) => void): { remove(): void };
 };
 
-const padiDevice = requireOptionalNativeModule<PadiDeviceModule>('PadiVoice');
+const padiDevice = requireOptionalNativeModule<PadiDeviceModule>('PadiDeviceActions');
 
 function cleanPhone(value: string): string {
   const trimmed = value.trim();

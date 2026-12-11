@@ -27,7 +27,7 @@ async function requestPosition() {
 export function ChatLocation() {
   const { preferences, update } = usePreferences();
   const { t } = useTranslation();
-  const colors = useColors();
+  const colors = useColors('chat');
   const type = useType();
   const [expanded, setExpanded] = useState(false);
   const [notice, setNotice] = useState('');

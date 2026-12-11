@@ -4,7 +4,6 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
-import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
 
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -52,22 +51,14 @@ export default function DeviceActionsScreen() {
   }, []);
 
   async function refreshStatus() {
-    const [microphone, notification, location] = await Promise.all([
-      getRecordingPermissionsAsync(),
+    const [notification, location] = await Promise.all([
       Notifications.getPermissionsAsync(),
       Location.getForegroundPermissionsAsync(),
     ]);
     setPermissionStatus([
-      `Microphone ${microphone.granted ? 'allowed' : 'off'}`,
       `Notifications ${notification.granted ? 'allowed' : 'off'}`,
       `Location ${location.granted ? 'allowed' : 'off'}`,
     ].join(' · '));
-  }
-
-  async function requestMicrophone() {
-    const result = await requestRecordingPermissionsAsync();
-    setPermissionNotice(result.granted ? 'Microphone permission granted.' : 'Microphone permission was not granted.');
-    await refreshStatus();
   }
 
   async function requestNotifications() {
@@ -160,7 +151,6 @@ export default function DeviceActionsScreen() {
 
         <SectionHeader title="App permissions" subtitle={permissionStatus} />
         <SettingsGroup>
-          <SettingRow icon="mic-outline" title="Microphone" subtitle="Voice conversations" onPress={() => void requestMicrophone()} />
           <SettingRow icon="notifications-outline" title="Notifications" subtitle="Check-ins and alerts" onPress={() => void requestNotifications()} />
           <SettingRow icon="location-outline" title="Location" subtitle="Weather and local context" onPress={() => void requestLocation()} />
         </SettingsGroup>

@@ -18,7 +18,7 @@ func TestDefaultEvaluationCasesCoverPersonalityAndHumourSafety(t *testing.T) {
 		"explicit-serious-tone":                    false,
 		"pidgin-distress":                          false,
 		"feedback-never-overrides-explicit-choice": false,
-		"spoken-reply-keeps-empathy":               false,
+		"reply-keeps-empathy":                      false,
 	}
 	for _, current := range DefaultEvaluationCases() {
 		if _, ok := required[current.ID]; ok {

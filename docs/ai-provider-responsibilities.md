@@ -16,21 +16,22 @@ An AI provider does not independently own or control those features.
 
 | Provider | Routing role | Responsibility |
 | --- | --- | --- |
-| Groq | Primary and fast | First provider attempted for text requests. |
-| OpenRouter | Secondary | Second provider attempted when Groq fails. |
-| Z.ai | Tertiary and reasoning-capable | Final configured text fallback after Groq and OpenRouter fail. |
-| Google Gemini | Optional, not in current route | Available only if explicitly configured and supported by the relevant integration. |
+| Z.ai | Primary | First provider attempted for every text request. |
+| Groq | Fast fallback | Second provider attempted when Z.ai fails. |
+| OpenRouter | Backup | Third provider attempted when Groq fails. |
+| Agnes | Final fallback | Takes over when OpenRouter is unavailable. |
+| Google Gemini | Inactive legacy integration | Outside the active text route. |
 
 These are routing responsibilities, not fixed model selections. Model IDs,
 free-tier access, capability, rate limits, and terms must be checked before
 enabling a model. Free access and quotas may change. Do not assume that every
 provider or model is always free.
 
-## Google Gemini — optional model capability
+## Google Gemini — inactive legacy integration
 
-**Position:** Not configured in the current route
-**Potential responsibility:** General intelligence or supported multimodal
-interactions only when explicitly enabled and verified.
+**Position:** Not configured in the current text route. The adapter remains
+available for legacy integrations but is not part of the active provider chain.
+The app delivers written replies.
 
 ### Everyday conversations
 
@@ -63,11 +64,9 @@ not directly execute sensitive actions or bypass user approval.
 ### Multimodal support
 
 - Interpret user-supplied images and supported documents.
-- Support image-based questions and audio-related understanding when the
-  selected model and the complete PADI integration support those inputs.
+- Support image-based questions when the selected model and PADI integration support those inputs.
 
-These capabilities are conditional. A text-only adapter or model must not be
-presented as supporting image, document, or audio input.
+The current chat interface accepts written messages.
 
 ### Empathetic communication
 
@@ -83,14 +82,13 @@ presented as supporting image, document, or audio input.
 
 ### Fallback
 
-- Gemini may receive eligible requests when a specialised provider is
-  unavailable, provided the configured Gemini model supports the task.
-- Fallback must preserve the same PADI identity and use only the context
-  permitted for that request.
+- Gemini is excluded from the active fallback chain. Text requests use Z.ai,
+  Groq, OpenRouter, then Agnes; fallback preserves the same PADI identity and
+  only uses context permitted for the request.
 
-## OpenRouter — multi-model access and secondary routing
+## OpenRouter — multi-model access and third-step fallback
 
-**Position:** Secondary model access and routing platform  
+**Position:** Third configured text fallback
 **Main responsibility:** Connect PADI to specifically configured models
 through OpenRouter's API.
 
@@ -111,7 +109,7 @@ adapter.
 
 ### Backup and availability
 
-- OpenRouter can be configured as the backup model in Go's routing settings.
+- OpenRouter is attempted after Z.ai and Groq when both are unavailable.
 - The router can try another configured candidate after provider failures,
   including a model-not-found response (HTTP 404).
 - If no candidate succeeds, the error is returned to the calling Go service;
@@ -136,18 +134,19 @@ changed since the operator last checked. Live free-catalogue discovery and
 automatic provider-price or provider-quota verification are not implemented;
 Go's separate PADI-side usage caps are documented below.
 
-## Groq — fast AI processing and lightweight tasks
+## Groq — fast second-step text fallback
 
-**Position:** Fast-response AI provider  
-**Main responsibility:** Process suitable text tasks quickly and efficiently.
+**Position:** Second provider attempted after Z.ai
+**Main responsibility:** Take over text generation when the primary Z.ai route
+is unavailable, while providing fast responses.
 
 ### Fast responses
 
-- Handle general PADI text conversations as the configured primary route.
+- Handle general PADI text conversations when Z.ai is unavailable.
 - Also handle explicitly task-labeled lightweight work such as extraction,
   classification, summarisation, and text processing.
-- Use the same provider order for complex requests; if reached, Z.ai receives
-  the task metadata needed to enable its reasoning mode.
+- Use the same provider order for simple and complex requests. Z.ai is always
+  attempted first and receives task metadata for its reasoning mode.
 
 ### Classification and intent
 
@@ -172,17 +171,15 @@ Go's separate PADI-side usage caps are documented below.
 
 ### Efficiency, limits, and fallback
 
-- Use the fast route for work that does not need advanced reasoning, reducing
-  avoidable use of the primary or reasoning models.
-- Groq may serve as a configured fallback for supported lightweight tasks.
+- Use the fast route as the first fallback after Z.ai for all text tasks.
 - Respect provider rate limits and bounded retries. A free tier is limited and
   must not be treated as unlimited processing.
 
-## Z.ai (GLM-4.7-Flash) — third fallback and reasoning capability
+## Z.ai (GLM-4.7-Flash) — primary text model and reasoning capability
 
-**Position:** Third configured text fallback
-**Main responsibility:** Handle text requests after failures from
-Groq and OpenRouter, including requests that benefit from deeper reasoning.
+**Position:** Primary configured text model
+**Main responsibility:** Handle every text request first, including requests
+that benefit from deeper reasoning.
 
 ### Advanced reasoning and decisions
 
@@ -230,9 +227,10 @@ Groq and OpenRouter, including requests that benefit from deeper reasoning.
   appropriate validation, and no response should be described as verified
   solely because another model reviewed it.
 
-Z.ai is configured through `PADI_AI_REASONING_MODEL` as the final fallback
-after `PADI_AI_PRIMARY_MODEL` and `PADI_AI_BACKUP_MODEL` fail. Task labels no
-longer select Z.ai ahead of those providers; when a request reaches Z.ai, the
+Z.ai is configured through `PADI_AI_PRIMARY_MODEL` and is tried first for all
+text requests. The configured fallback order is `PADI_AI_FAST_MODEL` (Groq),
+`PADI_AI_BACKUP_MODEL` (OpenRouter), then `PADI_AI_REASONING_MODEL` (Agnes).
+Task labels and complexity do not change that order. When Z.ai is selected, the
 adapter can still enable its reasoning behavior for `reasoning`, `planning`,
 `technical`, `decision_support`, `complex_analysis`, `learning`, and
 `quality_review` tasks and complex requests. The selected model is
@@ -249,25 +247,32 @@ PADI does not automatically discover Z.ai account rate limits.
 
 ## Provider coordination and one PADI personality
 
-The Go router is the central controller. It selects a configured model by
-trusted task metadata; the providers do not negotiate with one another or
-select arbitrary models.
+The Go router is the central controller. It tries the configured text models
+in one fixed order for every task; task metadata does not change provider
+priority. The providers do not negotiate with one another or select arbitrary
+models.
 
 | Request type | Preferred route |
 | --- | --- |
-| Normal conversation and personal-assistant questions | Groq → OpenRouter → Z.ai on provider failures |
-| Short conversation or small talk | Groq → OpenRouter → Z.ai on provider failures |
-| Image understanding | Only a configured model whose input integration supports it |
-| Classification, extraction, text-processing, and conversation summaries | Groq → OpenRouter → Z.ai on provider failures |
-| Complex reasoning, technical analysis, and complex planning | Groq → OpenRouter → Z.ai on provider failures |
+| Normal conversation and personal-assistant questions | Z.ai → Groq → OpenRouter → Agnes on provider failures |
+| Short conversation or small talk | Z.ai → Groq → OpenRouter → Agnes on provider failures |
+| Image understanding | Not available in the text-only app |
+| Classification, extraction, text-processing, and conversation summaries | Z.ai → Groq → OpenRouter → Agnes on provider failures |
+| Complex reasoning, technical analysis, and complex planning | Z.ai → Groq → OpenRouter → Agnes on provider failures |
 | Alternative model | Exact model configured through OpenRouter |
 | Provider failure | Go tries other configured and approved role models |
 
-Task and complexity labels do not change this provider order. Groq is attempted
-first; OpenRouter and then Z.ai are tried after provider failures. Transient
-failures may retry the same model within its configured limit. Classification is not currently run automatically on every chat
-message. Provider fallback does not change PADI's identity or freely discover
-models.
+Task and complexity labels do not change this provider order. Z.ai is attempted
+first; Groq, OpenRouter, and then Agnes follow after provider failures.
+Transient failures may retry the same model within its configured limit.
+Classification is not currently run automatically on every chat message.
+Provider fallback does not change PADI's identity or freely discover models.
+
+## Agnes — final text fallback
+
+Agnes is the final configured text provider. It is attempted only after Z.ai,
+Groq, and OpenRouter are unavailable. The current supported Agnes model is
+`agnes-3.0-flash`.
 
 Every provider receives the same shared PADI system instructions from Go,
 alongside the request's application context. The instructions cover identity,
@@ -291,7 +296,7 @@ account-scoped and store only a message ID and rating, not reply text. Learning
 from humour feedback is off by default, requires at least three consistent
 recent ratings, and cannot override an explicit humour choice. Regression
 scenarios cover invited humour, grief, rejected humour, celebrations, Pidgin
-distress, explicit tone choices, and spoken empathy.
+distress, explicit tone choices, and empathy.
 
 Users may separately opt into morning, afternoon, and evening PADI check-ins.
 Schedule preferences are account-scoped in PostgreSQL; notifications are
@@ -325,16 +330,13 @@ service confirms success.
 Python is not another conversational provider. It is reserved for specialist
 services when needed: embeddings, semantic search, retrieval-augmented
 generation (RAG), document processing, advanced text processing, AI
-evaluation, model comparisons, specialist audio/DSP, data analysis, machine
+evaluation, model comparisons, data analysis, machine
 learning experiments, personalisation, memory relevance, recommendations,
 and specialist classification.
 
 Go coordinates these services. PostgreSQL remains the source of truth for
-persistent application data. The independent Python Voice Engine now exists in
-`services/voice`, with VAD, audio preparation, speech recognition, and expressive
-speech generation. Browser conversation/interruption checks pass; native phone
-compilation and device verification remain pending. The memory/context and
-quality/evaluation specialist
+persistent application data. Python supplies the shared personality instructions.
+The memory/context and quality/evaluation
 engines are planned in the [Python roadmap](python-roadmap.md).
 
 ## Free API and billing protection
@@ -383,11 +385,11 @@ configured AI provider. Provider data-retention policies still require review.
 
 | Feature | Responsibility |
 | --- | --- |
-| Daily conversation, check-ins, emotional awareness, personal assistance | Groq → OpenRouter → Z.ai |
-| Learning and explanations | Groq → OpenRouter → Z.ai |
-| Complex planning and technical explanations | Groq → OpenRouter → Z.ai |
-| Fast classification and conversation summaries | Groq → OpenRouter → Z.ai |
-| Image understanding | Gemini only after multimodal request support is implemented |
+| Daily conversation, check-ins, emotional awareness, personal assistance | Z.ai → Groq → OpenRouter → Agnes |
+| Learning and explanations | Z.ai → Groq → OpenRouter → Agnes |
+| Complex planning and technical explanations | Z.ai → Groq → OpenRouter → Agnes |
+| Fast classification and conversation summaries | Z.ai → Groq → OpenRouter → Agnes |
+| Image understanding | Not available in the text-only app |
 | Alternative models and AI fallback | Go router with approved configured models |
 | Memory search | Future Python retrieval service with PostgreSQL |
 | Memory generation/organisation | Go-coordinated workflow; Python or approved model as appropriate |
@@ -395,7 +397,6 @@ configured AI provider. Provider data-retention policies still require review.
 | Sports information | Sports data service for facts; AI may explain retrieved data |
 | Weather information | Weather service for facts; AI may explain retrieved data |
 | Calendar assistance | Calendar integration coordinated by Go |
-| Voice conversation | Speech services plus AI providers |
 | User preferences | Go and PostgreSQL |
 
 The relevant production service must supply authoritative current data; an
@@ -407,8 +408,8 @@ AI model should interpret it, not invent it.
   logic, reminders, notifications, integrations, and security.
 - **Python:** Specialist AI engineering services coordinated by Go.
 - **PostgreSQL:** Persistent application source of truth.
-- **Gemini, OpenRouter, Groq, and Z.ai:** Configured AI intelligence
-  providers behind one PADI experience.
+- **Z.ai, Groq, OpenRouter, and Agnes:** Ordered text-generation providers
+  behind one PADI experience. Gemini is not in the active route.
 - **React Native and TypeScript:** Android/iOS application and user interface.
 
 ## Consistency, privacy, and control
@@ -435,10 +436,12 @@ AI model should interpret it, not invent it.
   caps while preserving the PostgreSQL ledger. Default enforcement remains
   enabled. Vendor limits still apply; no upstream quota is reset. See the
   [development usage-cap instructions](../backend/README.md#temporary-development-usage-cap-bypass).
-- Separate Go adapters exist for Gemini, Groq, Z.ai, and OpenRouter.
-- The Go router supports configurable primary, fast, reasoning, and backup
-  model IDs. Provider roles and model IDs are supplied through environment
-  configuration; this document does not select live models.
+- Separate Go adapters exist for Agnes, Gemini, Groq, Z.ai, and OpenRouter;
+  Gemini remains a legacy integration outside the active text route.
+- The Go router supports configurable primary, fast, backup, and final-fallback
+  model IDs. Text requests always try those roles in that order regardless of
+  task or complexity. The final fallback currently uses the legacy
+  `PADI_AI_REASONING_MODEL` setting name.
 - Every configured provider/model pair is checked against the exact
   `PADI_AI_APPROVED_FREE_MODELS` allowlist at router construction. This is a
   deployment-time operator check, not live pricing verification.
@@ -450,10 +453,10 @@ AI model should interpret it, not invent it.
 - Real disposable-PostgreSQL integration tests passed for migrations,
   auth/session and usage ledger paths, transaction rollback, all four budget
   caps, and concurrent requests. See [the quota verification results](postgresql-quota-verification.md).
-- Groq is the configured primary for PADI text requests. OpenRouter is the
-  second candidate and Z.ai is the third candidate after provider failures;
-  structured JSON mode is available for supported models and invalid JSON is
-  rejected before returning a response.
+- The planned text route is Z.ai → Groq → OpenRouter → Agnes. Live provider
+  credentials and model IDs are environment-configured and must match the
+  approved free-model allowlist. Structured JSON mode is available for
+  supported models and invalid JSON is rejected before returning a response.
 - Z.ai retains its reasoning behavior when reached for explicit reasoning,
   planning, technical, decision-support, complex-analysis, learning, and
   quality-review tasks, as well as requests marked complex.
@@ -468,30 +471,26 @@ AI model should interpret it, not invent it.
   or persisted conversation summarisation service connected to the router.
   Callers must explicitly label task requests; model-provided classifications
   are not trusted as authorization or action instructions.
-- The current adapters send text requests. Gemini image/document/audio
-  ingestion and multimodal conversation are not implemented.
+- The active chat route sends text requests only. Gemini is not configured in
+  the current provider chain.
 - The mobile chat calls a protected Go `/v1/chat` endpoint and displays real
-  provider replies when authenticated and configured. Phone OTP, Termii SMS,
-  PostgreSQL sessions, revocation, and rate-limited challenge issuance are
-  implemented. Live Termii delivery still needs operator credentials and
-  device/account verification. All four AI providers returned real greetings in
-  the [free-provider verification](provider-verification.md). Z.ai's separate
-  reasoning check remains pending after provider rate limits.
+  provider replies when authenticated and configured. Phone/password accounts,
+  PostgreSQL sessions, revocation, and rate-limited sign-in are implemented.
+  The app has no OTP or SMS integration. Password sign-in still needs deployed
+  database and device verification. Historical provider checks are recorded in
+  the [free-provider verification](provider-verification.md); they used earlier
+  routing assignments and do not validate the current Z.ai → Groq → OpenRouter
+  → Agnes priority.
 - Chat history stays on the device. Only successfully completed backend-chat
   exchanges for the same account and memory revision are used as follow-up
   context. Relevant active approved memories may be included when enabled;
   simulated exchanges, greetings, other device preferences, and unrelated
   personal data are excluded. Server-side
   PostgreSQL conversation persistence is not implemented.
-- Live greetings from Gemini, Groq, OpenRouter, and Z.ai plus a controlled
-  primary-to-backup fallback were verified. The selected free Z.ai model's
-  pricing and account access are checked; its thinking-enabled reasoning
-  check remains Testing after HTTP 429 responses.
-  Vendor account rate limits were not deliberately exhausted.
-- The Python Voice Engine uses separately configured, checked speech models
-  through protected Go endpoints, with server-side keys and usage tracking.
-  See [voice verification](voice-verification.md). Speech models are not added
-  to the conversational/text model registry.
+- Historical live greetings and fallback checks were run with previous
+  provider assignments. The current priority chain still requires live
+  verification using configured accounts; vendor rate limits should not be
+  deliberately exhausted.
 - Current-turn personality guidance, user-controlled tone and humour settings,
   privacy-minimized feedback, and opt-in adaptation are implemented in Go and
   covered by regression tests. Tests exercise three separate chat turns before

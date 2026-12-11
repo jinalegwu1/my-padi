@@ -11,8 +11,7 @@ and the primary-to-backup fallback check passed. Z.ai's separate live reasoning
 check remains **Testing** after follow-up requests returned HTTP 429; reasoning
 quality is not marked Verified. Account-owned, explicitly approved personal
 memory is implemented; see [its verification](personal-memory-verification.md).
-Voice conversations and reminder delivery remain Planned under the agreed
-feature-by-feature process.
+Reminder delivery was still planned at the time of this provider check.
 
 ## Live results
 

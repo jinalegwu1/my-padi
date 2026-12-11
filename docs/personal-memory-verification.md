@@ -15,13 +15,13 @@ Native device validation remains pending.
 
 Memory is off by default for each account. Old local demo entries and the old
 device-local memory switch are not imported as facts or treated as consent.
-In text or voice chat, an explicit first-person preference such as “I don't like loud music” offers **Remember this preference**. This opens the Memory editor with the user's own wording. Enable personal memory if needed, review the entry, and choose **Save and approve memory**. Reply ratings and PADI's conversation starters do not create facts.
+In chat, an explicit first-person preference such as “I don't like loud music” offers **Remember this preference**. This opens the Memory editor with the user's own wording. Enable personal memory if needed, review the entry, and choose **Save and approve memory**. Reply ratings and PADI's conversation starters do not create facts.
 
 ## Account recognition and everyday questions
 
 The authenticated account name now reaches AI replies. This is basic account
 profile data, separate from opt-in personal memory. The name remains available
-when memory is off. The selected account country is available in both text and voice. Asking for one's registered phone number uses a local authenticated lookup. The phone number is excluded from provider-bound profile and subsequent chat history.
+when memory is off. The selected account country is available in text chat. Asking for one's registered phone number uses a local authenticated lookup. The phone number is excluded from provider-bound profile and subsequent chat history.
 Sign-up and Memory screens explain this distinction.
 
 PADI recognises personal questions such as “Do you know me?”, “What is my name?”,
@@ -65,8 +65,9 @@ general relevance. This is not semantic search or an embedding service.
 Only category, label, and value are included in provider context. They are
 encoded as JSON data, not action permissions. Memory content is not logged.
 Disabling or deleting memory does not undo data already sent to a provider.
-The development OTP bypass remains in effect; use test accounts during this
-development stage.
+Phone/password authentication is used; keep test accounts isolated during
+development. Existing OTP-era accounts require an active session to set their
+first password because no SMS or one-time-code recovery is available.
 
 ## API
 

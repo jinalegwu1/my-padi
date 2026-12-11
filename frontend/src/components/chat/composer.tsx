@@ -2,32 +2,25 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, TextInput, View, type NativeSyntheticEvent, type TextInputKeyPressEventData } from 'react-native';
 
-import { fonts, radius, shadow, spacing, useColors, useType } from '@/constants/theme';
+import { fonts, spacing, useColors, useType } from '@/constants/theme';
 
 type Props = {
   onSend: (text: string) => void | boolean | Promise<void | boolean>;
-  onOpenVoice: () => void;
   onOpenDeviceActions?: () => void;
   placeholder: string;
   sendLabel: string;
-  voiceLabel: string;
   disabled?: boolean;
 };
 
-/**
- * Message composer: text field, send button and the voice activation button.
- * Voice is only ever started by the user tapping the microphone.
- */
+/** Text message composer with an optional device-actions shortcut. */
 export function Composer({
   onSend,
-  onOpenVoice,
   onOpenDeviceActions,
   placeholder,
   sendLabel,
-  voiceLabel,
   disabled,
 }: Props) {
-  const colors = useColors();
+  const colors = useColors('chat');
   const type = useType();
   const [text, setText] = useState('');
   const draft = useRef('');
@@ -75,7 +68,7 @@ export function Composer({
       <View
         style={[
           styles.field,
-          { backgroundColor: colors.inputBackground, borderColor: colors.border },
+          { backgroundColor: colors.card, borderColor: colors.border },
         ]}>
         <TextInput
           value={text}
@@ -105,29 +98,14 @@ export function Composer({
           style={({ pressed }) => [
             styles.sendButton,
             {
-              backgroundColor: canSend ? colors.primary : colors.borderStrong,
+              backgroundColor: canSend ? colors.primary : colors.primarySoft,
               opacity: pressed ? 0.8 : 1,
             },
           ]}>
-          <Ionicons name="arrow-up" size={20} color={canSend ? colors.onPrimary : colors.card} />
+          <Ionicons name="arrow-up" size={20} color={canSend ? colors.onPrimary : colors.muted} />
         </Pressable>
       </View>
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={voiceLabel}
-        accessibilityHint="Connects you to a live chat with PADI"
-        onPress={onOpenVoice}
-        style={({ pressed }) => [
-          styles.voiceButton,
-          {
-            backgroundColor: colors.card,
-            borderColor: colors.border,
-            opacity: pressed ? 0.8 : 1,
-          },
-        ]}>
-        <Ionicons name="mic" size={22} color={colors.primary} />
-      </Pressable>
       {onOpenDeviceActions ? (
         <Pressable
           accessibilityRole="button"
@@ -153,14 +131,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.base,
     paddingTop: spacing.sm,
     paddingBottom: spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
   field: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: spacing.sm,
-    borderRadius: radius.xl,
+    borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
     paddingStart: spacing.base,
     paddingEnd: spacing.xs,
@@ -174,21 +151,12 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.sm,
   },
   sendButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 42,
+    height: 42,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 2,
-  },
-  voiceButton: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadow.card,
   },
   deviceButton: {
     width: 42,

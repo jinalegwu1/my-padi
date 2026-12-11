@@ -2,22 +2,7 @@
 
 export type AppearanceMode = 'system' | 'light' | 'dark';
 
-export type VoiceGender = 'female' | 'male';
 export type UserGender = 'female' | 'male' | 'prefer_not_to_say';
-
-export type VoiceOption = {
-  id: string;
-  name: string;
-  gender: VoiceGender;
-  accent: string;
-  description: string;
-  /** Human portrait shown during the voice conversation. */
-  imageUrl: string;
-  /** Short description of the portrait used by screen readers. */
-  imageDescription: string;
-  /** Short line used by the natural voice preview. */
-  sample: string;
-};
 
 export type Country = {
   code: string;
@@ -83,13 +68,8 @@ export type Message = {
   createdAt: number;
   /** Optional rich content rendered inside the bubble. */
   visual?: VisualBlock;
-  /** Marks a message from a voice conversation. Legacy demo turns are not backendChat. */
-  viaVoice?: boolean;
   /** A stream ended after some text arrived. */
   partial?: boolean;
-  /** Fully played speech segments; an interrupted segment is never guessed. */
-  voiceSpokenText?: string;
-  voiceInterrupted?: boolean;
   /** Only messages from successful authenticated backend chat are sent as context. */
   backendChat?: boolean;
   /** Account that produced the verified exchange; never reuse another account's context. */
@@ -190,14 +170,9 @@ export type Preferences = {
   textScale: number;
   reduceMotion: boolean;
   highContrast: boolean;
-  voiceId: string;
-  voiceRate: number;
-  autoSpeakReplies: boolean;
   notificationsEnabled: boolean;
   dailyCheckIn: boolean;
   checkInTime: string;
-  showVoiceTranscript: boolean;
-  wakeWordEnabled: boolean;
   age: number | null;
   gender: UserGender | null;
   deviceActionsEnabled: boolean;

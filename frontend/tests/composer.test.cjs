@@ -12,7 +12,7 @@ async function fixture(send, platform = 'web') {
     '@/constants/theme': { fonts: {}, radius: {}, shadow: { card: {} }, spacing: {}, useColors: () => ({}), useType: () => ({}) },
   });
   let root;
-  const props = { onSend: send, onOpenVoice: () => {}, placeholder: 'Message PADI', sendLabel: 'Send', voiceLabel: 'Voice' };
+  const props = { onSend: send, placeholder: 'Message PADI', sendLabel: 'Send' };
   await act(async () => { root = create(React.createElement(Composer, props)); });
   return {
     get input() { return root.root.findByType('input'); },

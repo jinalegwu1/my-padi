@@ -1,24 +1,25 @@
-import { useColorScheme } from 'react-native';
+import { Platform, useColorScheme } from 'react-native';
 
 import { usePreferences } from '@/hooks/use-preferences';
 
-/**
- * My PADI design tokens.
- *
- * Deep navy #101828 · electric blue #536DFE · soft purple #A78BFA · soft white #F8FAFC
- * Every screen reads colours through `useColors()` so light/dark mode and the
- * accessibility text scale stay consistent everywhere.
- */
-
+// Colours from PADI's original welcome screen and conversation panel.
 export const brand = {
-  navy: '#101828',
-  blue: '#536DFE',
-  purple: '#A78BFA',
-  white: '#F8FAFC',
+  forest: '#102e29',
+  gold: '#e3bc77',
+  cream: '#faf8f1',
+  ink: '#15392f',
+  mist: '#c7d5ca',
+  rule: '#456358',
+  panel: '#123c32',
+  panelText: '#f2f5e9',
+  panelMuted: '#ccdccf',
+  panelGold: '#efd3a0',
 };
 
 export type ColorScheme = 'light' | 'dark';
 
+// These are the standard Expo screens' colours. Text chat uses the published
+// conversation palette below, and the entry screens use the PADI brand colours.
 const light = {
   scheme: 'light' as ColorScheme,
   background: '#F8FAFC',
@@ -134,15 +135,102 @@ const highContrastOverrides: Record<ColorScheme, Partial<Colors>> = {
   },
 };
 
+const chatLight = {
+  ...light,
+  scheme: 'light' as ColorScheme,
+  background: '#faf9f4',
+  backgroundAlt: '#f1f3ea',
+  card: '#fffefa',
+  cardMuted: '#eaf0e5',
+  elevated: '#fffefa',
+  text: '#19372f',
+  textSecondary: '#405b4f',
+  muted: '#53675f',
+  border: '#d6ddd2',
+  borderStrong: '#b1c1b7',
+  primary: '#245943',
+  primaryPressed: '#193f30',
+  onPrimary: '#ffffff',
+  primarySoft: '#eaf0e5',
+  accent: '#785522',
+  accentSoft: '#f4ead3',
+  userBubble: '#eaf0e5',
+  userBubbleText: '#19372f',
+  padiBubble: '#fffefa',
+  padiBubbleText: '#19372f',
+  danger: '#9a342c',
+  dangerSoft: '#fef3f2',
+  success: '#246448',
+  successSoft: '#e7f3e8',
+  warning: '#894b12',
+  warningSoft: '#fff6e8',
+  overlay: 'rgba(11,32,27,0.45)',
+  scrim: 'rgba(25,55,47,0.06)',
+  focus: '#946a2d',
+  tabBar: '#fffefa',
+  inputBackground: '#fffdf7',
+};
+
+const chatDark: typeof light = {
+  ...dark,
+  scheme: 'dark',
+  background: '#14251f',
+  backgroundAlt: '#192c24',
+  card: '#1e322a',
+  cardMuted: '#2b4436',
+  elevated: '#263d31',
+  text: '#f0f3e8',
+  textSecondary: '#cfdfd1',
+  muted: '#bed0c1',
+  border: '#3d5449',
+  borderStrong: '#647e70',
+  primary: '#b2d8b7',
+  primaryPressed: '#99c5a0',
+  onPrimary: '#143526',
+  primarySoft: '#2b4436',
+  accent: brand.gold,
+  accentSoft: '#463d2c',
+  userBubble: '#2b4436',
+  userBubbleText: '#f0f3e8',
+  padiBubble: '#1e322a',
+  padiBubbleText: '#f0f3e8',
+  danger: '#ffb4a6',
+  dangerSoft: '#43271e',
+  success: '#a6d8b2',
+  successSoft: '#193b2a',
+  warning: '#edc072',
+  warningSoft: '#402e1c',
+  overlay: 'rgba(6,18,13,0.7)',
+  scrim: 'rgba(255,255,255,0.06)',
+  focus: '#efd3a0',
+  tabBar: '#192c24',
+  inputBackground: '#1e322a',
+};
+
+export const chatPalette: Record<ColorScheme, Colors> = { light: chatLight, dark: chatDark };
+
+const chatHighContrast: Record<ColorScheme, Partial<Colors>> = {
+  light: {
+    text: '#0c2119', textSecondary: '#19372f', muted: '#203f30',
+    border: '#53675f', borderStrong: '#405b4f', primary: '#143d2a',
+    padiBubbleText: '#0c2119', userBubbleText: '#0c2119',
+  },
+  dark: {
+    text: '#ffffff', textSecondary: '#f0f3e8', muted: '#e0ebe2',
+    border: '#bed0c1', borderStrong: '#cfdfd1', primary: '#d1f0d5',
+    padiBubbleText: '#ffffff', userBubbleText: '#ffffff',
+  },
+};
+
 /** Resolves the active palette from the user's appearance preference. */
-export function useColors(): Colors {
+export function useColors(surface?: 'chat'): Colors {
   const system = useColorScheme();
   const { preferences } = usePreferences();
   const mode = preferences.appearance;
   const scheme: ColorScheme = mode === 'system' ? (system === 'dark' ? 'dark' : 'light') : mode;
-  const base = palette[scheme];
+  const base = surface === 'chat' ? chatPalette[scheme] : palette[scheme];
   if (!preferences.highContrast) return base;
-  return { ...base, ...highContrastOverrides[scheme] };
+  return { ...base, ...(surface === 'chat' ? chatHighContrast : highContrastOverrides)[scheme] };
 }
 
 /** Colours for an explicit scheme (used by the appearance preview swatches). */
@@ -171,6 +259,7 @@ export const radius = {
 };
 
 export const fonts = {
+  serif: Platform.select({ ios: 'Georgia', web: 'Georgia, "Times New Roman", serif', default: 'serif' }),
   regular: 'PlusJakartaSans_400Regular',
   medium: 'PlusJakartaSans_500Medium',
   semibold: 'PlusJakartaSans_600SemiBold',

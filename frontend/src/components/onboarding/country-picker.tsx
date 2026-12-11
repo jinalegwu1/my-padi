@@ -32,9 +32,9 @@ export function CountryPicker({ selectedCode, onSelect, searchPlaceholder, onboa
       <View
         style={[
           styles.search,
-          { backgroundColor: onboarding ? colors.primarySoft : colors.card, borderColor: colors.border },
+          { backgroundColor: onboarding ? '#fffdf7' : colors.card, borderColor: colors.border },
         ]}>
-        <Ionicons name="search" size={17} color={colors.muted} />
+        {!onboarding && <Ionicons name="search" size={17} color={colors.muted} />}
         <TextInput
           value={query}
           onChangeText={setQuery}
@@ -125,7 +125,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
   },
-  countryRow: { minHeight: 60, paddingHorizontal: 4, borderRadius: 0, borderWidth: 0, borderBottomWidth: StyleSheet.hairlineWidth },
+  countryRow: { minHeight: 48, paddingHorizontal: 6, paddingVertical: 6, borderRadius: 0, borderWidth: 0, borderTopWidth: 1 },
   flag: { fontSize: 24 },
   rowText: { flex: 1, gap: 1 },
   name: { fontFamily: fonts.medium },

@@ -1,4 +1,4 @@
-import type { LanguageOption, VoiceOption } from '@/types';
+import type { LanguageOption } from '@/types';
 
 /**
  * Onboarding step 2 — one preferred language.
@@ -46,75 +46,4 @@ export function findLanguage(code: string): LanguageOption | undefined {
 
 export function languageLabel(code: string): string {
   return findLanguage(code)?.label ?? 'English';
-}
-
-/**
- * Voice styles for Settings → Voice, mapped to speech models by Python.
- * Named styles are not recordings or a guarantee of a particular local accent.
- */
-export const VOICES: VoiceOption[] = [
-  {
-    id: 'baby',
-    name: 'PADI',
-    gender: 'female',
-    accent: 'Nigerian English style',
-    description: 'Warm, gentle and expressive',
-    imageUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=900&q=88',
-    imageDescription: 'A cute fine boy with a warm smile',
-    sample: "Hey, I'm PADI. Good to have you here. Tell me, how is your day going?",
-  },
-  {
-    id: 'ada',
-    name: 'Ada',
-    gender: 'female',
-    accent: 'Nigerian English style',
-    description: 'Clear, gentle and calm',
-    imageUrl: 'https://images.pexels.com/photos/33588240/pexels-photo-33588240.jpeg?auto=compress&cs=tinysrgb&w=1200',
-    imageDescription: 'An African woman in a traditional headwrap and attire',
-    sample: "Hey! I'm PADI. I'm here whenever you want to talk.",
-  },
-  {
-    id: 'chidi',
-    name: 'Chidi',
-    gender: 'female',
-    accent: 'Nigerian English style',
-    description: 'Beautiful Igbo girl, calm and friendly',
-    imageUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=88',
-    imageDescription: 'A beautiful Igbo girl',
-    sample: "Hello, I'm PADI. Let's take it one step at a time.",
-  },
-  {
-    id: 'zainab',
-    name: 'Zainab',
-    gender: 'female',
-    accent: 'Nigerian English style',
-    description: 'Beautiful Hausa girl, bright and lively',
-    imageUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=900&q=88',
-    imageDescription: 'A beautiful Hausa girl',
-    sample: "Hi there! I'm PADI. What are we learning today?",
-  },
-  {
-    id: 'tunde',
-    name: 'Tunde',
-    gender: 'male',
-    accent: 'Nigerian Pidgin style',
-    description: 'Handsome Yoruba guy, relaxed and playful',
-    imageUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=900&q=88',
-    imageDescription: 'A handsome Yoruba guy',
-    sample: "Hey, I'm PADI. Let's have a little chat.",
-  },
-  {
-    id: 'amara',
-    name: 'Amara',
-    gender: 'male',
-    accent: 'Nigerian English style',
-    description: 'Handsome Edo man, soft and thoughtful',
-    imageUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=900&q=88',
-    imageDescription: 'A handsome Edo man',
-    sample: "Hey, I'm PADI. Take your time. I'm here with you.",
-  },
-];
-
-export function findVoice(id: string): VoiceOption {
-  return VOICES.find((v) => v.id === id) ?? VOICES[0];
 }

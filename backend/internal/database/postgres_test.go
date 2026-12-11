@@ -20,8 +20,8 @@ func TestReadMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readMigrations() error = %v", err)
 	}
-	if len(migrations) != 14 {
-		t.Fatalf("readMigrations() returned %d migrations, want 14", len(migrations))
+	if len(migrations) != 17 {
+		t.Fatalf("readMigrations() returned %d migrations, want 17", len(migrations))
 	}
 
 	for i, current := range migrations {

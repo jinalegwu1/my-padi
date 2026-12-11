@@ -1,24 +1,40 @@
 # My PADI — how to get the app on your phone
 
 This folder is the complete source code of **My PADI** (an Expo / React Native app,
-package id `com.mypadi.app`). A local Android development APK was built on
-November 20, 2026. It is a test build named **My PADI Voice Test**, with package
-id `com.mypadi.app.voicetest`, and needs the running development services.
-Production distribution still needs an appropriately signed Android or iOS build.
+package id `com.mypadi.app`). Production distribution still needs an appropriately signed Android or iOS build.
+
+The published PADI site is the visual reference for the welcome, country,
+sign-in and chat screens. The root README links to the reference and records
+the six-character password minimum. [PADI design](../README.md#padi-design)
 
 You need a computer (Windows, macOS or Linux) with **Node.js 20 or newer**
 (https://nodejs.org) for the cloud-build steps below. Local Android builds also
 need Java and the Android SDK; local iOS builds need macOS and Xcode.
 
-## Voice development and testing
+## Install the web app
 
-Voice needs a development build containing the local PadiVoice microphone
-module. Expo Go cannot load that module. From the repository root, prepare the
-configured backend environment and run:
+Build the installable web version from this folder:
+
+```sh
+npm ci
+npm run build:web
+```
+
+Deploy the generated `dist/` directory to an HTTPS host. On Android/desktop,
+open the deployed site in a supported browser and select **Install app** (or
+**Add to Home screen**) from its menu. On iPhone or iPad, open it in Safari,
+tap **Share**, then **Add to Home Screen**. PADI caches its app shell and static
+assets after the first online visit; conversations and other server-backed
+features still need a network connection. The production web build registers
+the service worker; local Expo development does not.
+
+## Local development
+
+Run these commands at the repository root after configuring the environment files.
 
 ```sh
 npm ci --prefix frontend
-npm run setup:voice
+npm run migrate
 npm run dev
 ```
 
@@ -37,16 +53,6 @@ project to your Expo account. iPhone builds require suitable Apple signing.
 Open the development build and connect it to the computer's Metro server on
 port 8081. The phone must also reach Go on port 8080. Native development maps
 a loopback API setting to Expo's LAN host; explicit remote addresses stay fixed.
-
-The local Android APK is at `/tmp/my-padi-voice-test.apk` in this development
-workspace. Its signature and PadiVoice module inclusion were checked. It contains
-ARM64 native libraries and installs alongside the existing app. It has not been
-tested on a physical phone. This temporary artifact is outside Git and may be
-removed when the workspace is cleaned.
-
-`npm run verify:voice` and `npm run verify:voice:browser` check the configured
-services with public/synthetic audio and temporary accounts. See the
-[voice verification checklist](../docs/voice-verification.md) for device tests.
 
 ## Android: get an installable APK (free)
 
@@ -75,9 +81,13 @@ see https://expo.dev/pricing).
 
 ## iPhone and the app stores (optional)
 
-- **iPhone** needs an Apple Developer Program membership (99 USD/year). Then run
-  `eas build --platform ios --profile production` and `eas submit --platform ios`, and
-  install it through TestFlight. Details: https://docs.expo.dev/submit/ios/
+- **Install on a registered iPhone/iPad** needs Apple signing. Link the project
+  with `eas init`, then run `eas build --platform ios --profile preview`. Install
+  the resulting signed build using the Expo build link. Apple Developer
+  Program membership is required for device distribution.
+- **App Store/TestFlight** needs an Apple Developer Program membership (99
+  USD/year). Run `eas build --platform ios --profile production` and
+  `eas submit --platform ios`. Details: https://docs.expo.dev/submit/ios/
 - **Google Play** needs a developer account (one-time 25 USD). Then run
   `eas build --platform android --profile production` and `eas submit --platform android`.
   Details: https://docs.expo.dev/submit/android/
@@ -92,30 +102,8 @@ see https://expo.dev/pricing).
 - `app.json` → `name` (shown under the icon), `version`, and the icon files in
   `assets/images/`.
 
-## Location, weather, and spoken greetings
+## Location and weather
 
-First-time setup introduces PADI, asks for a preferred language, then requires
-foreground location permission before entering the app. On each later app open,
-PADI looks up the current area and weather and speaks a time- and weather-aware
-greeting. Location is not tracked in the background or saved; weather
-coordinates are rounded to about 1 km for area lookup and 11 km before they
-are sent to Open-Meteo. Browser area names use OpenStreetMap Nominatim; native
-builds use the device geocoder. PADI's spoken introduction, greetings, previews,
-and conversations now use its expressive Go/Python speech service at normal
-pitch. Personal weather greetings require sign-in; fixed introductions and
-previews are cached public phrases. Service failures keep the text available
-and are reported without switching to device speech. Browsers require a tap
-before speech can play, so they show a play
-button. Greeting text is localized for English, Nigerian Pidgin, and French;
-other language selections currently fall back to English. Native builds include
-the foreground location usage message from `app.json`; rebuild after changing
-native permissions.
-
-## What was and was not checked
-
-Current software and native build results are recorded in the linked voice
-verification document. Android PadiVoice Kotlin compilation passed; iOS native
-compilation and physical microphone/speaker/echo checks remain pending. The full
-Android development APK build also passed, including the current animation libraries.
-Test the installed development app before sharing it. Naturalness requires
-listening to the actual voices as well as passing software checks.
+In chat, **Use my location** lets the user request a written local weather
+greeting. The app asks for foreground location access when the user selects
+**Allow location**. Users can continue chatting without sharing their location.

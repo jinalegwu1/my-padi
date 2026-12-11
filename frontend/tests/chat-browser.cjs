@@ -1,12 +1,11 @@
-// Run with the existing isolated browser-session harness. Chat replies are
-// controlled here to test keyboard behaviour without generating AI or speech.
+// Run with the isolated browser-session harness and controlled chat replies.
 const assert = require('node:assert/strict');
 const { readFileSync, existsSync } = require('node:fs');
 const { chromium } = require('playwright-core');
 
 const session = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-const frontend = process.env.PADI_VOICE_FRONTEND_URL || 'http://localhost:8081';
-const executablePath = process.env.PADI_VOICE_BROWSER_EXECUTABLE ||
+const frontend = process.env.PADI_FRONTEND_URL || 'http://localhost:8081';
+const executablePath = process.env.PADI_BROWSER_EXECUTABLE ||
   ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium'].find(existsSync);
 
 (async () => {
@@ -18,14 +17,16 @@ const executablePath = process.env.PADI_VOICE_BROWSER_EXECUTABLE ||
       localStorage.setItem('app:v1:preferences', JSON.stringify({
         onboarded: true, countryCode: 'NG', languageCode: 'en-NG', displayName: 'Keyboard verification',
         appearance: 'light', textScale: 1, reduceMotion: true, highContrast: false,
-        voiceId: 'baby', voiceRate: 1, notificationsEnabled: false, dailyCheckIn: false,
-        checkInTime: '08:00', showVoiceTranscript: true,
+        notificationsEnabled: false, dailyCheckIn: false,
+        checkInTime: '08:00',
       }));
       if (!localStorage.getItem('app:v1:chat-messages')) localStorage.setItem('app:v1:chat-messages', '[]');
     }, session);
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
     page.setDefaultNavigationTimeout(120000);
+    await page.route('**/v1/account/country', route => route.fulfill({ json: { country_code: 'NG' } }));
+    const thread = page.getByLabel('Conversation messages');
     const sends = [];
     const openings = [];
     const turns = [];
@@ -43,10 +44,8 @@ const executablePath = process.env.PADI_VOICE_BROWSER_EXECUTABLE ||
         ? { error: 'controlled_test_failure', message: 'The test service is unavailable.' }
         : { reply: 'Keyboard test reply.', memory_revision: 0 }) });
     });
-    // Opening chat and pressing Enter must never open a microphone or generate speech.
-    await page.route('**/v1/voice/speak', () => assert.fail('keyboard chat generated speech'));
-    await page.goto(frontend + '/chat?mode=text');
-    await page.getByText('Check-in 1', { exact: true }).waitFor();
+    await page.goto(frontend + '/chat');
+    await thread.getByText('Check-in 1', { exact: true }).waitFor();
     const input = page.locator('textarea').first();
     await input.fill('Enter sends this message');
     await input.press('Enter');
@@ -81,14 +80,14 @@ const executablePath = process.env.PADI_VOICE_BROWSER_EXECUTABLE ||
     const menu = () => page.getByRole('button', { name: 'Open PADI menu' }).click();
     await menu();
     await page.getByRole('button', { name: /New chat/ }).click();
-    await page.getByText('Check-in 2', { exact: true }).waitFor();
+    await thread.getByText('Check-in 2', { exact: true }).waitFor();
     assert.notEqual(openings[0].gist_seed, openings[1].gist_seed);
-    assert.equal(await page.getByText('Enter sends this message', {exact:true}).count(), 0);
+    assert.equal(await thread.getByText('Enter sends this message', {exact:true}).count(), 0);
     await page.reload();
-    await page.getByText('Check-in 3', { exact: true }).waitFor();
+    await thread.getByText('Check-in 3', { exact: true }).waitFor();
     await menu();
     await page.getByRole('button', { name: /Enter sends this message/ }).click();
-    await page.getByText('First line\nSecond line', { exact: true }).waitFor();
+    await thread.getByText('First line\nSecond line', { exact: true }).waitFor();
     await input.fill('Back in the original chat');
     await input.press('Enter');
     await page.waitForFunction(() => document.querySelector('textarea')?.value === '');

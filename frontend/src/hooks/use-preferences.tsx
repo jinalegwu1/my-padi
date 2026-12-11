@@ -12,14 +12,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   textScale: 1,
   reduceMotion: false,
   highContrast: false,
-  voiceId: 'baby',
-  voiceRate: 1,
-  autoSpeakReplies: true,
   notificationsEnabled: true,
   dailyCheckIn: true,
   checkInTime: '08:00',
-  showVoiceTranscript: true,
-  wakeWordEnabled: false,
   age: null,
   gender: null,
   deviceActionsEnabled: false,
@@ -40,7 +35,7 @@ type PreferencesContextValue = {
 const PreferencesContext = createContext<PreferencesContextValue | null>(null);
 
 /**
- * App-wide preferences (onboarding answers, appearance, accessibility, voice).
+ * App-wide preferences (onboarding answers, appearance, accessibility).
  * Country also syncs to the signed-in account. The remaining values are device preferences.
  */
 export function PreferencesProvider({ children }: { children: ReactNode }) {

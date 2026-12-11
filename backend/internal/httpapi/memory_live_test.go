@@ -57,25 +57,21 @@ func TestPersonalMemoryLiveAI(t *testing.T) {
 	if err != nil {
 		t.Fatal("authentication store is unavailable")
 	}
-	service, err := auth.NewDevelopmentService(authStore)
+	service, err := auth.NewService(authStore)
 	if err != nil {
 		t.Fatal(err)
 	}
 	seed := time.Now().UnixNano()
 	phone := fmt.Sprintf("+1%010d", seed%10_000_000_000)
-	registration, err := service.RequestRegistration(ctx, auth.Profile{FullName: "Memory Verification", DateOfBirth: "1990-01-01", PhoneNumber: phone}, fmt.Sprintf("memory-live-%d", seed))
-	if err != nil || registration.Session == nil {
-		t.Fatal("could not create the synthetic development account without SMS")
+	session, err := service.Register(ctx, auth.Profile{FullName: "Memory Verification", DateOfBirth: "1990-01-01", PhoneNumber: phone}, "synthetic test password", fmt.Sprintf("memory-live-%d", seed))
+	if err != nil {
+		t.Fatal("could not create the synthetic password account")
 	}
-	session := registration.Session
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if _, err := db.ExecContext(cleanup, `DELETE FROM users WHERE id = $1`, session.User.ID); err != nil {
 			t.Error("could not remove the synthetic account")
-		}
-		if _, err := db.ExecContext(cleanup, `DELETE FROM auth_challenges WHERE phone_number = $1`, phone); err != nil {
-			t.Error("could not remove the synthetic auth challenge")
 		}
 	}()
 	bypass, err := config.DevelopmentAIUsageBypass()

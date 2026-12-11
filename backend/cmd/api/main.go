@@ -21,8 +21,10 @@ import (
 	"github.com/jinalegwu1/my-padi/backend/internal/httpapi"
 	"github.com/jinalegwu1/my-padi/backend/internal/personality"
 	pushnotifications "github.com/jinalegwu1/my-padi/backend/internal/push"
-	"github.com/jinalegwu1/my-padi/backend/internal/voice"
 )
+
+// A suspended database may need to resume during the first connection.
+const databaseConnectTimeout = 30 * time.Second
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
@@ -36,10 +38,7 @@ func main() {
 
 func run(logger *slog.Logger) error {
 	cfg := config.Load()
-	bypassOTP, err := config.DevelopmentOTPBypass()
-	if err != nil {
-		return fmt.Errorf("configure OTP verification: %w", err)
-	}
+	var err error
 	bypassUsageCaps, err := config.DevelopmentAIUsageBypass()
 	if err != nil {
 		return fmt.Errorf("configure AI usage limits: %w", err)
@@ -72,7 +71,8 @@ func run(logger *slog.Logger) error {
 	var pushDeviceStore httpapi.PushDeviceAPI
 	var persistentPushStore *database.PushStore
 	if cfg.DatabaseURL != "" {
-		openContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		logger.Info("Connecting to PostgreSQL", "timeout", databaseConnectTimeout)
+		openContext, cancel := context.WithTimeout(context.Background(), databaseConnectTimeout)
 		openedDB, err := database.Open(openContext, cfg.DatabaseURL)
 		cancel()
 		if err != nil {
@@ -86,7 +86,7 @@ func run(logger *slog.Logger) error {
 		}()
 		readiness = db
 		logger.Info("PostgreSQL connection established")
-		authService, err = configureAuthentication(db, bypassOTP)
+		authService, err = configureAuthentication(db)
 		if err != nil {
 			return fmt.Errorf("configure authentication: %w", err)
 		}
@@ -128,18 +128,15 @@ func run(logger *slog.Logger) error {
 		persistentPushStore = pushStore
 	} else {
 		logger.Warn("DATABASE_URL is not set; API will not be ready for data-backed requests")
-		if bypassOTP || hasAuthenticationConfiguration() {
-			return errors.New("DATABASE_URL is required when phone authentication is configured")
-		}
 	}
 
 	var aiRouter *ai.Router
-	var usageLimiter *database.AIUsageLimiter
 	if len(aiConfiguration.Models) > 0 {
 		if db == nil {
 			return errors.New("DATABASE_URL is required when AI models are configured so usage limits can be enforced")
 		}
 		usageContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		var usageLimiter *database.AIUsageLimiter
 		if bypassUsageCaps {
 			usageLimiter, err = database.NewDevelopmentAIUsageLimiter(usageContext, db)
 		} else {
@@ -169,29 +166,6 @@ func run(logger *slog.Logger) error {
 		}
 		logger.Info("AI model registry loaded", "model_count", aiRouter.ModelCount())
 	}
-	var speechLimiter ai.UsageLimiter
-	if usageLimiter != nil {
-		speechLimiter = usageLimiter
-	}
-	speechService, err := voice.LoadEnvironment(speechLimiter)
-	if err != nil {
-		return fmt.Errorf("configure voice transcription: %w", err)
-	}
-	var speechAPI httpapi.SpeechTranscriber
-	if speechService != nil {
-		speechAPI = speechService
-		logger.Info("voice transcription configured", "provider", "local-python")
-	}
-	pythonSpeech, err := voice.LoadPythonSpeech(speechLimiter)
-	if err != nil {
-		return fmt.Errorf("configure Python speech: %w", err)
-	}
-	var synthesisAPI httpapi.SpeechSynthesiser
-	if pythonSpeech != nil {
-		synthesisAPI = pythonSpeech
-		logger.Info("Python natural speech configured")
-	}
-
 	signalContext, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if persistentPushStore != nil {
@@ -214,18 +188,15 @@ func run(logger *slog.Logger) error {
 	server := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: httpapi.NewRouter(readiness, httpapi.Dependencies{
-			Auth:                 authAPI,
-			Chat:                 chatAPI,
-			AllowedOrigins:       corsOrigins(),
-			Logger:               logger,
-			DevelopmentOTPBypass: bypassOTP,
-			Memory:               memoryStore,
-			ResponseFeedback:     responseFeedbackStore,
-			Personality:          personalityPreferencesStore,
-			CheckIns:             checkInPreferencesStore,
-			PushDevices:          pushDeviceStore,
-			Speech:               speechAPI,
-			Synthesis:            synthesisAPI,
+			Auth:             authAPI,
+			Chat:             chatAPI,
+			AllowedOrigins:   corsOrigins(),
+			Logger:           logger,
+			Memory:           memoryStore,
+			ResponseFeedback: responseFeedbackStore,
+			Personality:      personalityPreferencesStore,
+			CheckIns:         checkInPreferencesStore,
+			PushDevices:      pushDeviceStore,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -283,60 +254,19 @@ func run(logger *slog.Logger) error {
 	return nil
 }
 
-func configureAuthentication(db *sql.DB, bypassOTP bool) (*auth.Service, error) {
-	if bypassOTP {
-		storeContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		store, err := database.NewAuthStore(storeContext, db)
-		if err != nil {
-			return nil, err
-		}
-		slog.Warn("OTP verification is disabled for development; phone ownership is not verified")
-		return auth.NewDevelopmentService(store)
-	}
-	apiKey := os.Getenv("TERMI_API_KEY")
-	senderID := os.Getenv("TERMI_SENDER_ID")
-	baseURL := os.Getenv("TERMI_API_BASE_URL")
-	pepper := os.Getenv("PADI_AUTH_PEPPER")
-	configured := 0
-	for _, value := range []string{apiKey, senderID, baseURL, pepper} {
-		if value != "" {
-			configured++
-		}
-	}
-	if configured == 0 {
-		slog.Warn("phone authentication is not configured")
-		return nil, nil
-	}
-	if configured != 4 {
-		return nil, errors.New("TERMI_API_KEY, TERMI_SENDER_ID, TERMI_API_BASE_URL, and PADI_AUTH_PEPPER must all be configured")
-	}
-	if len(pepper) < 32 {
-		return nil, errors.New("PADI_AUTH_PEPPER must contain at least 32 bytes")
-	}
+func configureAuthentication(db *sql.DB) (*auth.Service, error) {
 	storeContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	store, err := database.NewAuthStore(storeContext, db)
 	cancel()
 	if err != nil {
 		return nil, err
 	}
-	sender, err := auth.NewTermiiSender(apiKey, senderID, baseURL)
+	service, err := auth.NewService(store)
 	if err != nil {
 		return nil, err
 	}
-	service, err := auth.NewService(store, sender, []byte(pepper))
-	if err != nil {
-		return nil, err
-	}
-	slog.Info("phone authentication configured", "sms_provider", "termii")
+	slog.Info("Password sign-in configured")
 	return service, nil
-}
-
-func hasAuthenticationConfiguration() bool {
-	return os.Getenv("TERMI_API_KEY") != "" ||
-		os.Getenv("TERMI_SENDER_ID") != "" ||
-		os.Getenv("TERMI_API_BASE_URL") != "" ||
-		os.Getenv("PADI_AUTH_PEPPER") != ""
 }
 
 func corsOrigins() []string {

@@ -1,23 +1,24 @@
-import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { PadiAvatar } from '@/components/padi-avatar';
 import { ChatHeader } from '@/components/chat/chat-header';
 import { ChatLocation } from '@/components/chat/chat-location';
 import { ChatSidebar } from '@/components/chat/chat-sidebar';
 import { Composer } from '@/components/chat/composer';
 import { MessageBubble } from '@/components/chat/message-bubble';
-import { VoiceConversation } from '@/components/chat/voice-conversation';
-import { WakeManager } from '@/components/wake-manager';
 import { EmptyState } from '@/components/ui/empty-state';
 import { fonts, spacing, useColors, useType } from '@/constants/theme';
 import { useChat } from '@/hooks/use-chat';
@@ -26,24 +27,18 @@ import { useTranslation } from '@/hooks/use-translation';
 import { revokeSession } from '@/lib/api';
 import { hasBackend } from '@/lib/config';
 import { visibleChatMessages } from '@/lib/chat-context';
-import { createChatResponseSpeech } from '@/lib/chat-response-speech';
 import { unregisterCurrentPushDevice } from '@/lib/push-notifications';
 import { syncAccountCountry } from '@/lib/account-country';
 import { clearSession, readSession, type AppSession } from '@/lib/session';
-import { unlockVoicePlayback } from '@/lib/voice-playback';
 import type { Message, ResponseRating } from '@/types';
 
 /**
  * The main conversation screen — the centre of the application.
- *
- * Spoken and typed turns share the selected conversation.
  */
 export default function ConversationScreen() {
   const router = useRouter();
-  const { mode } = useLocalSearchParams<{ mode?: string }>();
-  const textMode = mode === 'text';
   const focused = useIsFocused();
-  const colors = useColors();
+  const colors = useColors('chat');
   const type = useType();
   const { t } = useTranslation();
   const { preferences } = usePreferences();
@@ -55,123 +50,28 @@ export default function ConversationScreen() {
   const [signOutNotice, setSignOutNotice] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackSavingID, setFeedbackSavingID] = useState<string | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { width } = useWindowDimensions();
+  const wide = width > 850;
+  const [sidebarOpen, setSidebarOpen] = useState(wide);
+  useEffect(() => setSidebarOpen(wide), [wide, session?.user.id]);
   const greetingAttempt = useRef<string | null>(null);
-  const [speech, setSpeech] = useState<{
-    messageID: string;
-    state: 'loading' | 'speaking' | 'paused' | 'error';
-    error?: string;
-  } | null>(null);
-  const speechRef = useRef<{
-    messageID: string;
-    controller: AbortController;
-    task: ReturnType<typeof createChatResponseSpeech>;
-    automatic: boolean;
-  } | null>(null);
-  const spokenAutomatically = useRef(new Set<string>());
-  const preferencesRef = useRef(preferences);
-  preferencesRef.current = preferences;
-
-  const stopSpeech = useCallback(() => {
-    const active = speechRef.current;
-    if (!active) return;
-    speechRef.current = null;
-    active.controller.abort();
-    setSpeech(current => current?.messageID === active.messageID ? null : current);
-  }, []);
-
-  const playReply = useCallback((message: Message, automatic = false) => {
-    if (message.role !== 'padi' || !message.backendChat || !message.backendUserID ||
-        message.backendUserID !== session?.user.id) return;
-    if (automatic && spokenAutomatically.current.has(message.id)) return;
-    if (speechRef.current?.messageID === message.id) return;
-    stopSpeech();
-    if (automatic) spokenAutomatically.current.add(message.id);
-    void unlockVoicePlayback().catch(() => undefined);
-
-    const controller = new AbortController();
-    const selected = preferencesRef.current;
-    const task = createChatResponseSpeech({
-      text: message.text,
-      voiceId: selected.voiceId,
-      voiceRate: selected.voiceRate,
-      languageCode: selected.languageCode,
-      signal: controller.signal,
-      onStart: () => {
-        if (speechRef.current?.messageID === message.id && !controller.signal.aborted) {
-          setSpeech({ messageID: message.id, state: 'speaking' });
-        }
-      },
-    });
-    const active = { messageID: message.id, controller, task, automatic };
-    speechRef.current = active;
-    setSpeech({ messageID: message.id, state: 'loading' });
-    void task.play().then(() => {
-      if (speechRef.current === active) {
-        speechRef.current = null;
-        setSpeech(current => current?.messageID === message.id ? null : current);
-      }
-    }).catch(error => {
-      if (speechRef.current !== active || controller.signal.aborted) return;
-      speechRef.current = null;
-      setSpeech({
-        messageID: message.id,
-        state: 'error',
-        error: error instanceof Error ? error.message : 'PADI could not generate or play this reply.',
-      });
-    });
-  }, [session?.user.id, stopSpeech]);
-
-  const pauseSpeech = useCallback(() => {
-    const active = speechRef.current;
-    if (!active) return;
-    void active.task.pause().then(() => {
-      if (speechRef.current === active) setSpeech({ messageID: active.messageID, state: 'paused' });
-    }).catch(error => {
-      if (speechRef.current === active) {
-        active.controller.abort();
-        speechRef.current = null;
-        setSpeech({
-          messageID: active.messageID,
-          state: 'error',
-          error: error instanceof Error ? error.message : 'PADI could not pause audio.',
-        });
-      }
-    });
-  }, []);
-
-  const resumeSpeech = useCallback(() => {
-    const active = speechRef.current;
-    if (!active) return;
-    void active.task.resume().then(() => {
-      if (speechRef.current === active) setSpeech({ messageID: active.messageID, state: 'speaking' });
-    }).catch(error => {
-      if (speechRef.current === active) {
-        active.controller.abort();
-        speechRef.current = null;
-        setSpeech({
-          messageID: active.messageID,
-          state: 'error',
-          error: error instanceof Error ? error.message : 'PADI could not resume audio.',
-        });
-      }
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!preferences.autoSpeakReplies && speechRef.current?.automatic) stopSpeech();
-  }, [preferences.autoSpeakReplies, stopSpeech]);
-
   useFocusEffect(
     useCallback(() => {
     let active = true;
     setSessionLoading(true);
     readSession()
       .then(async (current) => {
-        if (current) await syncAccountCountry(current, false, true);
+        let countryError: string | null = null;
+        if (current) {
+          try {
+            await syncAccountCountry(current, false, true);
+          } catch {
+            countryError = 'Your country preference could not sync yet. PADI will retry later.';
+          }
+        }
         if (active) {
           setSession(current);
-          setSessionError(null);
+          setSessionError(countryError);
         }
       })
       .catch(() => {
@@ -185,9 +85,8 @@ export default function ConversationScreen() {
       });
     return () => {
       active = false;
-      stopSpeech();
     };
-    }, [stopSpeech]),
+      }, []),
   );
 
   const scrollToEnd = useCallback(() => {
@@ -196,10 +95,6 @@ export default function ConversationScreen() {
 
   const handleSend = useCallback(
     async (text: string): Promise<boolean> => {
-      stopSpeech();
-      if (preferencesRef.current.autoSpeakReplies) {
-        void unlockVoicePlayback().catch(() => undefined);
-      }
       const result = await sendWithResponse(text, session?.user.id);
       if (result.status === 'unauthorized') {
         setSession(null);
@@ -207,20 +102,10 @@ export default function ConversationScreen() {
       }
       if (result.status === 'sent') {
         scrollToEnd();
-        if (preferencesRef.current.autoSpeakReplies && result.messageID && result.reply) {
-          playReply({
-            id: result.messageID,
-            role: 'padi',
-            text: result.reply,
-            createdAt: Date.now(),
-            backendChat: true,
-            backendUserID: session?.user.id,
-          }, true);
-        }
       }
       return result.status === 'sent';
     },
-    [playReply, router, scrollToEnd, sendWithResponse, session?.user.id, stopSpeech],
+    [router, scrollToEnd, sendWithResponse, session?.user.id],
   );
 
   const handleFeedback = useCallback(async (messageID: string, rating: ResponseRating) => {
@@ -236,7 +121,6 @@ export default function ConversationScreen() {
   }, [rateResponse]);
 
   const handleSignOut = useCallback(async () => {
-    stopSpeech();
     const current = session;
     let revokeFailed = false;
     let pushUnregisterFailed = false;
@@ -252,11 +136,9 @@ export default function ConversationScreen() {
     } catch {
       setSessionError('The saved session could not be cleared. Restart the app before signing in again.');
       setSession(null);
-      setSpeech(null);
       return;
     }
     setSession(null);
-    setSpeech(null);
     if (current) {
       try {
         await revokeSession(current.token);
@@ -271,18 +153,18 @@ export default function ConversationScreen() {
       ].filter(Boolean);
       setSignOutNotice(`You are signed out on this device. ${notices.join(' ')}`);
     }
-  }, [session, stopSpeech]);
+  }, [session]);
 
   useEffect(() => {
     if (!session) { greetingAttempt.current = null; return; }
-    if (!textMode || !focused) return;
+    if (!focused) return;
     const checkIn = session.user.id + '/' + conversationID;
     if (status !== 'ready' || isThinking || greetingAttempt.current === checkIn) return;
     const history = visibleChatMessages(messages, session.user.id);
     if (history.some(message => message.backendUserID === session.user.id || message.role === 'user')) return;
     greetingAttempt.current = checkIn;
     void greet(session.user.id, preferences.languageCode);
-  }, [status, session, messages, conversationID, isThinking, greet, preferences.languageCode, textMode, focused]);
+  }, [status, session, messages, conversationID, isThinking, greet, preferences.languageCode, focused]);
 
   if (status === 'loading') {
     return (
@@ -324,32 +206,33 @@ export default function ConversationScreen() {
   if (!session) {
     return (
       <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]}>
+        <ChatHeader />
         <ChatLocation />
-        <EmptyState
-          icon="lock-closed-outline"
-          title="Sign in to chat with PADI"
-          message={
-            sessionError ??
-            signOutNotice ??
-            (hasBackend
-              ? 'Create an account or sign in with your phone number. We will verify it with a one-time SMS code.'
-              : 'Real chat needs a backend URL configured for this app. Set EXPO_PUBLIC_API_URL, then sign in.')
-          }
-          actionTitle="Continue with phone"
-          onAction={() => router.push('/auth')}
-        />
+        <View style={styles.gate}>
+          <PadiAvatar size={64} framed />
+          <Text accessibilityRole="header" style={[styles.gateTitle, { color: colors.text, fontSize: type.title * 1.5 }]}>Sign in to chat with PADI</Text>
+          <Text style={[styles.gateMessage, { color: colors.muted, fontSize: type.body }]}>
+            {sessionError ?? signOutNotice ?? (hasBackend
+              ? 'Create an account or sign in with your phone number and password.'
+              : 'Set EXPO_PUBLIC_API_URL to connect this app to the backend, then sign in.')}
+          </Text>
+          <Pressable accessibilityRole="button" onPress={() => router.push('/auth')} style={[styles.gateButton, { backgroundColor: colors.primary }]}>
+            <Text style={{ fontFamily: fonts.bold, color: colors.onPrimary }}>Continue to sign in</Text>
+          </Pressable>
+        </View>
       </SafeAreaView>
     );
   }
 
   const sidebar = <ChatSidebar
         visible={sidebarOpen}
-        displayName={preferences.displayName}
+        wide={wide}
+        displayName={session.user.full_name || preferences.displayName}
         onClose={() => setSidebarOpen(false)}
         history={sidebarOpen ? historyFor(session.user.id) : []}
         selectedID={conversationID}
-        onOpenChat={id => { stopSpeech(); setFeedbackError(null); selectConversation(id); router.setParams({ mode: 'text' }); setSidebarOpen(false); }}
-        onNewChat={() => { stopSpeech(); setFeedbackError(null); newChat(); setSidebarOpen(false); }}
+        onOpenChat={id => { setFeedbackError(null); selectConversation(id); setSidebarOpen(wide); }}
+        onNewChat={() => { setFeedbackError(null); newChat(); setSidebarOpen(wide); }}
         onSettings={() => { setSidebarOpen(false); router.push('/(tabs)/settings'); }}
         onMemory={() => { setSidebarOpen(false); router.push('/memory'); }}
         onDeviceActions={() => { setSidebarOpen(false); router.push('/device-actions'); }}
@@ -358,85 +241,65 @@ export default function ConversationScreen() {
         onSignOut={() => { setSidebarOpen(false); void handleSignOut(); }}
       />;
 
-  const switchToText = () => router.setParams({ mode: 'text' });
-  const switchToVoice = () => {
-    stopSpeech();
-    void unlockVoicePlayback().catch(() => undefined);
-    router.setParams({ mode: 'voice' });
-  };
-  if (!textMode) {
-    return <>
-      <VoiceConversation key={session.user.id + '/' + conversationID} autoStart
-        onText={switchToText} onEnd={switchToText} onMenu={() => setSidebarOpen(true)} />
-      {sidebar}
-    </>;
-  }
   return (
     <SafeAreaView
       style={[styles.root, { backgroundColor: colors.background }]}
       edges={['top', 'left', 'right']}>
-      {focused && preferences.wakeWordEnabled && <WakeManager />}
-      <ChatHeader
-        name={t('chat.title')}
-        status={t('chat.status')}
-        onOpenMenu={() => setSidebarOpen(true)}
-        menuLabel="Open PADI menu"
-        onSwitchToVoice={switchToVoice}
-        voiceLabel="Switch to voice"
-      />
-      <ChatLocation key={session.user.id} />
-      {sidebar}
-
-      <KeyboardAvoidingView
-        style={styles.root}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
-        <FlatList
-          ref={listRef}
-          data={visibleChatMessages(messages, session.user.id)}
-          keyExtractor={(item) => item.id}
-          renderItem={({ item }) => (
-            <MessageBubble
-              message={item}
-              voiceLabel={t('chat.voiceNote')}
-              feedbackLabels={{
-                helpful: t('chat.feedback.helpful'),
-                not_helpful: t('chat.feedback.notHelpful'),
-                liked_humour: t('chat.feedback.likedHumour'),
-                unwanted_humour: t('chat.feedback.unwantedHumour'),
-              }}
-              feedbackSaving={feedbackSavingID === item.id}
-              onFeedback={handleFeedback}
-              speechState={speech?.messageID === item.id ? speech.state : 'idle'}
-              speechError={speech?.messageID === item.id ? speech.error : undefined}
-              onSpeak={playReply}
-              onPauseSpeech={pauseSpeech}
-              onResumeSpeech={resumeSpeech}
-              onStopSpeech={stopSpeech}
+      <View style={styles.app}>
+        {sidebar}
+        <View style={styles.main}>
+          <ChatHeader onOpenMenu={() => setSidebarOpen(true)} menuOpen={sidebarOpen} />
+          <ChatLocation key={session.user.id} />
+          <KeyboardAvoidingView
+            style={styles.thread}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
+            <FlatList
+              accessibilityLabel="Conversation messages"
+              ref={listRef}
+              data={visibleChatMessages(messages, session.user.id)}
+              keyExtractor={(item) => item.id}
+              renderItem={({ item }) => (
+                <MessageBubble
+                  message={item}
+                  author={item.role === 'user' ? t('chat.you') : t('chat.title')}
+                  feedbackLabels={{
+                    helpful: t('chat.feedback.helpful'),
+                    not_helpful: t('chat.feedback.notHelpful'),
+                    liked_humour: t('chat.feedback.likedHumour'),
+                    unwanted_humour: t('chat.feedback.unwantedHumour'),
+                  }}
+                  feedbackSaving={feedbackSavingID === item.id}
+                  onFeedback={handleFeedback}
+                />
+              )}
+              contentContainerStyle={styles.list}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              onContentSizeChange={scrollToEnd}
             />
-          )}
-          contentContainerStyle={styles.list}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          onContentSizeChange={scrollToEnd}
-        />
 
-        {sendError || feedbackError ? (
-          <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>
-            {sendError || feedbackError}
-          </Text>
-        ) : null}
+            {sendError || feedbackError ? (
+              <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>
+                {sendError || feedbackError}
+              </Text>
+            ) : null}
 
-        <Composer
-          key={conversationID}
-          onSend={handleSend}
-          onOpenVoice={switchToVoice}
-          placeholder={t('chat.placeholder')}
-          sendLabel={t('chat.send')}
-          voiceLabel={t('chat.voice')}
-          disabled={isThinking}
-        />
-      </KeyboardAvoidingView>
+            <Composer
+              key={conversationID}
+              onSend={handleSend}
+              placeholder={t('chat.placeholder')}
+              sendLabel={t('chat.send')}
+              disabled={isThinking}
+            />
+            {Platform.OS === 'web' && width > 520 && (
+              <Text style={[styles.keyboardHelp, { color: colors.muted, fontSize: type.micro }]}>
+                Enter to send · Shift + Enter for a new line
+              </Text>
+            )}
+          </KeyboardAvoidingView>
+        </View>
+      </View>
     </SafeAreaView>
   );
 }
@@ -445,7 +308,15 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
   loadingText: { fontFamily: fonts.regular },
-  list: { padding: spacing.base, gap: spacing.base, paddingBottom: spacing.sm },
+  app: { flex: 1, flexDirection: 'row' },
+  main: { flex: 1, minWidth: 0 },
+  thread: { width: '100%', maxWidth: 768, flex: 1, alignSelf: 'center' },
+  list: { paddingHorizontal: spacing.base, paddingTop: spacing.xl, gap: 26, paddingBottom: spacing.base },
+  gate: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: spacing.lg },
+  gateTitle: { fontFamily: fonts.serif, textAlign: 'center' },
+  gateMessage: { fontFamily: fonts.regular, lineHeight: 25, textAlign: 'center', maxWidth: 416 },
+  gateButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 22, borderRadius: 30 },
+  keyboardHelp: { fontFamily: fonts.regular, textAlign: 'center', paddingBottom: 12 },
   footer: { paddingTop: spacing.md, alignItems: 'center' },
   notice: { fontFamily: fonts.regular, textAlign: 'center' },
   error: { paddingHorizontal: spacing.base, paddingVertical: spacing.xs, fontFamily: fonts.medium, textAlign: 'center' },

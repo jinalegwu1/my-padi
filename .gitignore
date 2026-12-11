@@ -1,4 +1,5 @@
 node_modules/
+__pycache__/
 .env
 vite.config.js.timestamp-*.mjs
 vite.config.mjs.timestamp-*.mjs
