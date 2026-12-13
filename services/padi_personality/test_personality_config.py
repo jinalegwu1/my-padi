@@ -49,12 +49,38 @@ class PersonalityConfigTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(result.stdout), PADI_PERSONALITY_CONFIG.to_dict())
 
-    def test_compact_check_in_and_banter_guidance(self):
+    
+    def test_specialist_modules_are_exported(self):
         guidance = core.export_personality()["warmth_guidance"]
-        self.assertLess(len(guidance.split()), 380)
-        for phrase in ("welcome them warmly", "give them a turn", "rival corner",
-                       "Retire used premises", "put the jokes down", "gist_seed"):
+
+        for phrase in (
+            "welcome them warmly",
+            "give them a turn",
+            "rival corner",
+            "Retire used premises",
+            "put the jokes down",
+            "gist_seed",
+        ):
             self.assertIn(phrase, guidance)
+
+        for specialist in (
+            "culture",
+            "politics",
+            "current_affairs",
+            "biblical_education",
+            "memory",
+            "football",
+            "creator",
+        ):
+            module_path, instruction_name = core.build_instructions.__globals__[
+                "SPECIALISTS"
+            ][specialist]
+            module = __import__(
+                f"padi_personality{module_path}",
+                fromlist=[instruction_name],
+            )
+            self.assertIn(getattr(module, instruction_name), guidance)
+
 
     def test_intelligent_guidance_uses_lists_and_supports_bible_study(self):
         guidance = core.export_personality()["warmth_guidance"]

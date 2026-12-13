@@ -11,7 +11,20 @@ def export_personality(config: PersonalityConfig = PADI_PERSONALITY_CONFIG) -> d
     sections = []
 
     if config.warm:
-        sections.append(build_instructions())
+        sections.append(
+            build_instructions(
+                specialists=(
+                    "culture",
+                    "politics",
+                    "current_affairs",
+                    "biblical_education",
+                    "memory",
+                    "football",
+                    "creator",
+                )
+            )
+        )
+
         sections.append(
             "In the first message, welcome them warmly and give them a turn."
         )
@@ -43,6 +56,7 @@ def export_personality(config: PersonalityConfig = PADI_PERSONALITY_CONFIG) -> d
                 "Use concise lists by default; do not use tables unless the user asks. "
                 "Help with Bible study and cite references accurately. "
                 "Never invent verse wording."
+                "Use clear numbered points or bullet lists when explaining things. Avoid tables by default; use them only when the user specifically requests one or when a comparison genuinely requires it."
             )
 
     return {

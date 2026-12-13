@@ -1,3 +1,4 @@
+
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { nextId } from '@/data/mock-conversations';
@@ -5,7 +6,7 @@ import { usePersistentState } from '@/hooks/use-persistent-state';
 import { APIError, sendChat, streamChat, submitResponseFeedback } from '@/lib/api';
 import { hasBackend } from '@/lib/config';
 import { chatContext, conversationHistory, conversationMessages } from '@/lib/chat-context';
-import { greetingRequest, nextCheckIn } from '@/lib/greeting';
+import { nextCheckIn } from '@/lib/greeting';
 import { clearSession, readSession, subscribeSession } from '@/lib/session';
 import type { Message, ResponseRating } from '@/types';
 
@@ -41,6 +42,7 @@ function useChatState() {
     setSendError(null);
     setConversationID(id);
   }, []);
+
   const newChat = useCallback(() => selectConversation(nextId('chat')), [selectConversation]);
 
   useEffect(() => {
@@ -54,63 +56,147 @@ function useChatState() {
     { signal, onDelta, greetingLanguage }: SendOptions = {},
   ): Promise<SendResult> => {
     const text = rawText.trim();
-    if (!text || active.current || status !== 'ready' || signal?.aborted) return { status: 'ignored' };
+    const isGreeting = greetingLanguage !== undefined;
+
+    if ((!text && !isGreeting) || active.current || status !== 'ready' || signal?.aborted) {
+      return { status: 'ignored' };
+    }
+
     if (!hasBackend) {
       setSendError('Real chat is not configured in this app build. Set EXPO_PUBLIC_API_URL and try again.');
       return { status: 'failed' };
     }
+
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
     active.current = controller;
+
     const started = epoch.current;
     const threadID = selected.current;
+
     setIsThinking(true);
     setSendError(null);
+
     let userMessage: Message | undefined;
     let pending: Message | undefined;
     let streamedText = '';
     let requestMemoryRevision = 0;
-    const removeTurn = () => setMessages(prev => prev.filter(message => message.id !== pending?.id && message.id !== userMessage?.id));
-    const keepPartialStream = () => setMessages(prev => prev.map(message => message.id === userMessage?.id
-      ? { ...message, backendChat: false, memoryRevision: requestMemoryRevision }
-      : message.id === pending?.id
-      ? { ...message, text: streamedText, pending: false, backendChat: false, memoryRevision: requestMemoryRevision, partial: true }
-      : message));
+
+    const removeTurn = () => setMessages(prev =>
+      prev.filter(message => message.id !== pending?.id && message.id !== userMessage?.id),
+    );
+
+    const keepPartialStream = () => setMessages(prev =>
+      prev.map(message => message.id === userMessage?.id
+        ? { ...message, backendChat: false, memoryRevision: requestMemoryRevision }
+        : message.id === pending?.id
+          ? {
+              ...message,
+              text: streamedText,
+              pending: false,
+              backendChat: false,
+              memoryRevision: requestMemoryRevision,
+              partial: true,
+            }
+          : message),
+    );
+
     try {
       const session = await readSession();
+
       if (controller.signal.aborted || started !== epoch.current) return { status: 'ignored' };
       if (!session) return { status: 'unauthorized' };
       if (expectedUserID && session.user.id !== expectedUserID) return { status: 'ignored' };
-      if (greetingLanguage === undefined) userMessage = { id: nextId('user'), role: 'user', text, createdAt: Date.now(), backendUserID: session.user.id, conversationID: threadID };
-      pending = { id: nextId('pending'), role: 'padi', text: '', createdAt: Date.now(), pending: true, backendUserID: session.user.id, conversationID: threadID };
+
+      if (!isGreeting) {
+        userMessage = {
+          id: nextId('user'),
+          role: 'user',
+          text,
+          createdAt: Date.now(),
+          backendUserID: session.user.id,
+          conversationID: threadID,
+        };
+      }
+
+      pending = {
+        id: nextId('pending'),
+        role: 'padi',
+        text: '',
+        createdAt: Date.now(),
+        pending: true,
+        backendUserID: session.user.id,
+        conversationID: threadID,
+      };
+
       const thread = conversationMessages(latest.current, threadID);
       const context = chatContext(thread, session.user.id);
-      const cue = greetingLanguage !== undefined ? nextCheckIn(latest.current, session.user.id) : undefined;
+      const cue = isGreeting ? nextCheckIn(latest.current, session.user.id) : undefined;
+
       if (cue) pending.checkIn = cue;
+
       requestMemoryRevision = context.memoryRevision;
+
       setMessages(prev => [...prev, ...(userMessage ? [userMessage] : []), pending!]);
+
       try {
-        const messages = [...context.messages, { role: 'user' as const, content: cue ? greetingRequest(cue) : text }];
+        const requestMessages = isGreeting
+          ? context.messages
+          : [...context.messages, { role: 'user' as const, content: text }];
+
         const response = onDelta
-          ? await streamChat(session.token, messages, context.memoryRevision, controller.signal, delta => {
-            streamedText += delta;
-            setMessages(prev => prev.map(message => message.id === pending!.id ? { ...message, text: streamedText } : message));
-            onDelta(delta);
-          }, greetingLanguage)
-          : await sendChat(session.token, messages, context.memoryRevision, controller.signal, greetingLanguage);
+          ? await streamChat(
+              session.token,
+              requestMessages,
+              context.memoryRevision,
+              controller.signal,
+              delta => {
+                streamedText += delta;
+                setMessages(prev => prev.map(message =>
+                  message.id === pending!.id ? { ...message, text: streamedText } : message,
+                ));
+                onDelta(delta);
+              },
+              greetingLanguage,
+            )
+          : await sendChat(
+              session.token,
+              requestMessages,
+              context.memoryRevision,
+              controller.signal,
+              greetingLanguage,
+            );
+
         const currentSession = await readSession();
+
         if (controller.signal.aborted || started !== epoch.current || currentSession?.token !== session.token) {
           removeTurn();
           return { status: 'ignored' };
         }
-        if (typeof response.reply !== 'string' || !response.reply.trim()) throw new Error('PADI could not get a response right now. Please try again.');
-        const replyID=nextId('padi');
-        setMessages(prev => prev.map(message => message.id === userMessage?.id
-          ? { ...message, backendChat: true, memoryRevision: response.memory_revision }
-          : message.id === pending!.id
-          ? { ...message, id: replyID, text: response.reply, createdAt: Date.now(), pending: false, backendChat: true, memoryRevision: response.memory_revision }
-          : message));
+
+        if (typeof response.reply !== 'string' || !response.reply.trim()) {
+          throw new Error('PADI could not get a response right now. Please try again.');
+        }
+
+        const replyID = nextId('padi');
+
+        setMessages(prev => prev.map(message =>
+          message.id === userMessage?.id
+            ? { ...message, backendChat: true, memoryRevision: response.memory_revision }
+            : message.id === pending!.id
+              ? {
+                  ...message,
+                  id: replyID,
+                  text: response.reply,
+                  createdAt: Date.now(),
+                  pending: false,
+                  backendChat: true,
+                  memoryRevision: response.memory_revision,
+                }
+              : message),
+        );
+
         return { status: 'sent', reply: response.reply, messageID: replyID };
       } catch (error) {
         if (controller.signal.aborted || started !== epoch.current) {
@@ -118,14 +204,17 @@ function useChatState() {
           else removeTurn();
           return { status: 'ignored' };
         }
+
         if (streamedText.trim()) keepPartialStream();
         else removeTurn();
+
         if (error instanceof APIError && error.status === 401) {
           const currentSession = await readSession();
           if (started !== epoch.current || currentSession?.token !== session.token) return { status: 'ignored' };
           await clearSession();
           return { status: 'unauthorized' };
         }
+
         throw error;
       }
     } catch (error) {
@@ -134,35 +223,73 @@ function useChatState() {
       return { status: 'failed' };
     } finally {
       signal?.removeEventListener('abort', abort);
-      if (active.current === controller) { active.current = null; setIsThinking(false); }
+      if (active.current === controller) {
+        active.current = null;
+        setIsThinking(false);
+      }
     }
   }, [setMessages, status]);
 
-  const send = useCallback(async (text: string, expectedUserID?: string) => (await performSend(text, expectedUserID)).status, [performSend]);
-  const sendWithResponse = useCallback((text: string, expectedUserID?: string) => performSend(text, expectedUserID), [performSend]);
-  const sendStreamingText = useCallback((text: string, owner: string, signal: AbortSignal, onDelta: (delta: string) => void) =>
-    performSend(text, owner, { signal, onDelta }), [performSend]);
-  const greet = useCallback((owner: string, languageCode = 'en-NG', signal?: AbortSignal) =>
-    performSend(greetingRequest(), owner, { signal, greetingLanguage: languageCode }), [performSend]);
+  const send = useCallback(async (text: string, expectedUserID?: string) =>
+    (await performSend(text, expectedUserID)).status, [performSend]);
+
+  const sendWithResponse = useCallback((text: string, expectedUserID?: string) =>
+    performSend(text, expectedUserID), [performSend]);
+
+  const sendStreamingText = useCallback((
+    text: string,
+    owner: string,
+    signal: AbortSignal,
+    onDelta: (delta: string) => void,
+  ) => performSend(text, owner, { signal, onDelta }), [performSend]);
+
+  const greet = useCallback((
+    owner: string,
+    languageCode = 'en-NG',
+    signal?: AbortSignal,
+  ) => performSend('', owner, { signal, greetingLanguage: languageCode }), [performSend]);
+
   const rateResponse = useCallback(async (messageID: string, rating: ResponseRating) => {
     const message = latest.current.find(item => item.id === messageID);
+
     if (!message || message.role !== 'padi' || !message.backendChat || !message.backendUserID) {
       throw new Error('Only a signed-in PADI reply can receive feedback.');
     }
+
     const session = await readSession();
+
     if (!session || session.user.id !== message.backendUserID) {
       throw new Error('Sign in to rate this PADI reply.');
     }
+
     const started = epoch.current;
     await submitResponseFeedback(session.token, messageID, rating);
+
     const currentSession = await readSession();
     if (started !== epoch.current || currentSession?.token !== session.token) return;
-    setMessages(prev => prev.map(item => item.id === messageID && item.backendUserID === session.user.id
-      ? { ...item, responseFeedback: rating }
-      : item));
+
+    setMessages(prev => prev.map(item =>
+      item.id === messageID && item.backendUserID === session.user.id
+        ? { ...item, responseFeedback: rating }
+        : item),
+    );
   }, [setMessages]);
-  return { messages, status, isThinking, sendError, send, sendWithResponse, sendStreamingText, greet, rateResponse,
-    conversationID, historyFor, selectConversation, newChat };
+
+  return {
+    messages,
+    status,
+    isThinking,
+    sendError,
+    send,
+    sendWithResponse,
+    sendStreamingText,
+    greet,
+    rateResponse,
+    conversationID,
+    historyFor,
+    selectConversation,
+    newChat,
+  };
 }
 
 export function ChatProvider({ children }: { children: ReactNode }) {

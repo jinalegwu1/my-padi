@@ -1,3 +1,4 @@
+
 package httpapi
 
 import (
@@ -208,6 +209,7 @@ func (handler chatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusServiceUnavailable, "ai_unavailable", "PADI chat is not configured yet.")
 		return
 	}
+
 	var body struct {
 		Delivery       string `json:"delivery"`
 		Stream         bool   `json:"stream"`
@@ -219,15 +221,18 @@ func (handler chatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Content string `json:"content"`
 		} `json:"messages"`
 	}
+
 	if err := decodeRequest(w, r, maxChatBodyBytes, &body); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "The chat message is invalid.")
 		return
 	}
-	messages, err := validateChatMessages(body.Messages)
+
+	messages, err := validateChatMessages(body.Messages, body.Greeting)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+
 	if body.Delivery != "" && body.Delivery != "text" {
 		writeAPIError(w, 400, "invalid_request", "Only text delivery is supported.")
 		return
@@ -240,8 +245,10 @@ func (handler chatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeMemoryError(w, memory.ErrInvalid, handler.logger)
 		return
 	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), chatRequestTimeout)
 	defer cancel()
+
 	personalityPreferences := personality.DefaultPreferences()
 	if handler.personality != nil {
 		personalityPreferences, err = handler.personality.Get(ctx, user.ID)
@@ -253,6 +260,7 @@ func (handler chatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
 	var recentHumourFeedback *personality.FeedbackTrend
 	if personalityPreferences.LearnFromFeedback && handler.feedback != nil {
 		trend, err := handler.feedback.RecentHumourFeedback(ctx, user.ID)
@@ -265,57 +273,84 @@ func (handler chatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		recentHumourFeedback = &trend
 	}
+
 	var memoryRevision int64
 	memoryState := "unavailable"
+
 	if handler.memory != nil {
 		snapshot, err := handler.memory.Snapshot(ctx, user.ID)
 		if err != nil {
 			writeMemoryError(w, err, handler.logger)
 			return
 		}
+
 		memoryRevision = snapshot.Revision
 		memoryState = "off"
 		if snapshot.Enabled {
 			memoryState = "on"
 		}
+
 		clientRevision := int64(0)
 		if body.MemoryRevision != nil {
 			clientRevision = *body.MemoryRevision
 		}
-		// Memory changes start a fresh AI context so previously recalled facts
-		// cannot re-enter through old assistant replies.
-		if clientRevision != snapshot.Revision {
+
+		if clientRevision != snapshot.Revision && len(messages) > 0 {
 			messages = messages[len(messages)-1:]
 		}
-		query := messages[len(messages)-1].Content
-		if context := memory.Context(memory.Relevant(snapshot, query)); context != "" {
-			messages = append([]ai.Message{{Role: ai.RoleSystem, Content: context}}, messages...)
+
+		if snapshot.Enabled && len(messages) > 0 {
+			query := messages[len(messages)-1].Content
+			if memoryContext := memory.Context(memory.Relevant(snapshot, query)); memoryContext != "" {
+				messages = append([]ai.Message{
+					{Role: ai.RoleSystem, Content: memoryContext},
+				}, messages...)
+			}
 		}
 	}
-	if user.PhoneNumber != "" {
+
+	if user.PhoneNumber != "" && len(messages) > 0 {
 		if ownPhoneQuestion(messages[len(messages)-1].Content) {
 			reply := "Your registered phone number is " + user.PhoneNumber + "."
 			w.Header().Set("Cache-Control", "no-store")
+
 			if body.Stream {
 				w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 				_ = writeServerEvent(w, "delta", map[string]string{"text": reply})
-				_ = writeServerEvent(w, "done", map[string]any{"reply": reply, "memory_revision": memoryRevision})
+				_ = writeServerEvent(w, "done", map[string]any{
+					"reply": reply,
+					"memory_revision": memoryRevision,
+				})
 			} else {
-				writeJSON(w, http.StatusOK, map[string]any{"reply": reply, "memory_revision": memoryRevision})
+				writeJSON(w, http.StatusOK, map[string]any{
+					"reply": reply,
+					"memory_revision": memoryRevision,
+				})
 			}
 			return
 		}
-		// Previous local account lookups may be part of the client's history.
+
 		for i := range messages {
-			messages[i].Content = strings.ReplaceAll(messages[i].Content, user.PhoneNumber, "[account phone number]")
+			messages[i].Content = strings.ReplaceAll(
+				messages[i].Content,
+				user.PhoneNumber,
+				"[account phone number]",
+			)
 		}
 	}
+
 	if body.Greeting && body.Language != "" {
-		messages = append([]ai.Message{{Role: ai.RoleSystem, Content: textReplyLanguage(body.Language)}}, messages...)
+		messages = append([]ai.Message{
+			{Role: ai.RoleSystem, Content: textReplyLanguage(body.Language)},
+		}, messages...)
 	}
+
 	if context := accountProfileContext(user, memoryState); context != "" {
-		messages = append([]ai.Message{{Role: ai.RoleSystem, Content: context}}, messages...)
+		messages = append([]ai.Message{
+			{Role: ai.RoleSystem, Content: context},
+		}, messages...)
 	}
+
 	chatRequest := ai.Request{
 		Messages: messages,
 		Task:     ai.TaskConversation,
@@ -325,11 +360,16 @@ func (handler chatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Greeting:             body.Greeting,
 		},
 	}
-	_, complexity := ai.InferTaskAndComplexity(messages)
+
+	complexity := ai.ComplexitySimple
+	if len(messages) > 0 {
+		_, complexity = ai.InferTaskAndComplexity(messages)
+	}
 	if complexity == ai.ComplexitySimple {
 		chatRequest.Complexity = ai.ComplexitySimple
 		chatRequest.MaxOutputTokens = 1024
 	}
+
 	if body.Stream {
 		streamer, ok := handler.chat.(interface {
 			StreamText(context.Context, ai.Request, func(string) error) (ai.Response, error)
@@ -341,6 +381,7 @@ func (handler chatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		handler.streamChat(w, ctx, streamer.StreamText, chatRequest, memoryRevision)
 		return
 	}
+
 	response, err := handler.chat.Generate(ctx, chatRequest)
 	if err != nil {
 		status, code, message := classifyChatError(err)
@@ -350,10 +391,12 @@ func (handler chatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, status, code, message)
 		return
 	}
+
 	if strings.TrimSpace(response.Content) == "" {
 		writeAPIError(w, http.StatusBadGateway, "empty_provider_response", "PADI could not get a response right now. Please try again.")
 		return
 	}
+
 	writeJSON(w, http.StatusOK, struct {
 		Reply          string `json:"reply"`
 		MemoryRevision int64  `json:"memory_revision"`
@@ -366,6 +409,7 @@ func (handler chatHandler) streamChat(w http.ResponseWriter, ctx context.Context
 		writeAPIError(w, http.StatusInternalServerError, "stream_unavailable", "This server cannot stream replies.")
 		return
 	}
+
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -385,6 +429,7 @@ func (handler chatHandler) streamChat(w http.ResponseWriter, ctx context.Context
 		flusher.Flush()
 		return nil
 	})
+
 	if err != nil {
 		_, code, message := classifyChatError(err)
 		if handler.logger != nil {
@@ -394,12 +439,17 @@ func (handler chatHandler) streamChat(w http.ResponseWriter, ctx context.Context
 		flusher.Flush()
 		return
 	}
+
 	if strings.TrimSpace(response.Content) == "" {
 		_ = writeServerEvent(w, "error", map[string]string{"error": "empty_provider_response", "message": "PADI could not get a response right now. Please try again."})
 		flusher.Flush()
 		return
 	}
-	_ = writeServerEvent(w, "done", map[string]any{"reply": response.Content, "memory_revision": memoryRevision})
+
+	_ = writeServerEvent(w, "done", map[string]any{
+		"reply": response.Content,
+		"memory_revision": memoryRevision,
+	})
 	flusher.Flush()
 }
 
@@ -417,9 +467,9 @@ var conversationLanguages = map[string]string{
 	"en-GB":  "English",
 	"pcm-NG": "Nigerian Pidgin",
 	"fr-FR":  "French", "pt-BR": "Portuguese", "es-ES": "Spanish",
-	"ar-SA": "Arabic", "sw-KE": "Swahili", "ha-NG": "Hausa",
-	"yo-NG": "Yoruba", "ig-NG": "Igbo", "am-ET": "Amharic",
-	"hi-IN": "Hindi", "zh-CN": "Mandarin Chinese",
+	"ar-SA":  "Arabic", "sw-KE": "Swahili", "ha-NG": "Hausa",
+	"yo-NG":  "Yoruba", "ig-NG": "Igbo", "am-ET": "Amharic",
+	"hi-IN":  "Hindi", "zh-CN": "Mandarin Chinese",
 }
 
 func textReplyLanguage(language string) string {
@@ -429,27 +479,46 @@ func textReplyLanguage(language string) string {
 func validateChatMessages(input []struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
-}) ([]ai.Message, error) {
-	if len(input) == 0 || len(input) > maxChatMessages {
-		return nil, errors.New("Send up to 20 recent messages, ending with your message.")
+}, greetingRequest ...bool) ([]ai.Message, error) {
+	allowEmpty := len(greetingRequest) > 0 && greetingRequest[0]
+
+	if len(input) > maxChatMessages {
+		return nil, errors.New("Send up to 20 recent messages.")
 	}
+
+	if len(input) == 0 {
+		if allowEmpty {
+			return []ai.Message{}, nil
+		}
+		return nil, errors.New("Send a message to PADI.")
+	}
+
 	messages := make([]ai.Message, 0, len(input))
 	totalBytes := 0
+
 	for _, item := range input {
 		if (item.Role != string(ai.RoleUser) && item.Role != string(ai.RoleAssistant)) ||
-			!utf8.ValidString(item.Content) || strings.TrimSpace(item.Content) == "" ||
+			!utf8.ValidString(item.Content) ||
+			strings.TrimSpace(item.Content) == "" ||
 			len(item.Content) > maxChatTextBytes {
 			return nil, errors.New("Each message must be valid text with a supported role.")
 		}
+
 		totalBytes += len(item.Content)
 		if totalBytes > maxChatTotalBytes {
 			return nil, errors.New("The conversation context is too long; start a new chat.")
 		}
-		messages = append(messages, ai.Message{Role: ai.MessageRole(item.Role), Content: item.Content})
+
+		messages = append(messages, ai.Message{
+			Role:    ai.MessageRole(item.Role),
+			Content: item.Content,
+		})
 	}
-	if messages[len(messages)-1].Role != ai.RoleUser {
+
+	if !allowEmpty && messages[len(messages)-1].Role != ai.RoleUser {
 		return nil, errors.New("The last message must be from you.")
 	}
+
 	return messages, nil
 }
 
@@ -478,13 +547,16 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, maxBytes int64, desti
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
+
 	if err := decoder.Decode(destination); err != nil {
 		return err
 	}
+
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return errors.New("request must contain exactly one JSON object")
 	}
+
 	return nil
 }
 
@@ -547,6 +619,7 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
+
 	if err := json.NewEncoder(w).Encode(value); err != nil {
 		slog.Error("failed to write API response", "error", fmt.Errorf("encode response: %w", err))
 	}
@@ -559,6 +632,7 @@ func corsMiddleware(next http.Handler, allowedOrigins []string) http.Handler {
 			allowed[origin] = struct{}{}
 		}
 	}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
 		if origin != "" {
@@ -572,10 +646,12 @@ func corsMiddleware(next http.Handler, allowedOrigins []string) http.Handler {
 			w.Header().Set("Access-Control-Max-Age", "600")
 			w.Header().Add("Vary", "Origin")
 		}
+
 		if r.Method == http.MethodOptions && origin != "" {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+
 		next.ServeHTTP(w, r)
 	})
 }
