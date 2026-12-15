@@ -5,9 +5,9 @@ import type { ImageSourcePropType } from 'react-native';
  * Bundled with the app so they work offline; no network needed.
  */
 export const VISUALS: Record<string, ImageSourcePropType> = {
-  waterCycle: require('@/assets/images/visual-water-cycle.png'),
-  solarSystem: require('@/assets/images/visual-solar-system.png'),
-  football: require('@/assets/images/visual-football.png'),
+  waterCycle: require('@/assets/images/visual-water-cycle.jpg'),
+  solarSystem: require('@/assets/images/visual-solar-system.jpg'),
+  football: require('@/assets/images/visual-football.jpg'),
 };
 
 export type VisualKey = keyof typeof VISUALS;
