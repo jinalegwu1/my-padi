@@ -85,7 +85,7 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.md,
   },
-  title: { fontFamily: fonts.bold },
+  title: { fontFamily: fonts.heading },
   message: { fontFamily: fonts.regular, lineHeight: 22 },
   actions: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
   action: { flex: 1 },

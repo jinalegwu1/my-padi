@@ -9,6 +9,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   languageCode: 'en-NG',
   displayName: '',
   appearance: 'system',
+  responsePresentation: 'standard',
   textScale: 1,
   reduceMotion: false,
   highContrast: false,

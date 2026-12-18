@@ -442,7 +442,7 @@ const styles = StyleSheet.create({
   },
   back: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   headerText: { flex: 1, gap: 2 },
-  title: { fontFamily: fonts.extrabold, letterSpacing: -0.4 },
+  title: { fontFamily: fonts.heading, letterSpacing: -0.4 },
   subtitle: { fontFamily: fonts.regular },
   content: { paddingHorizontal: spacing.base, paddingBottom: spacing.xxxl, gap: spacing.base },
   consent: {
@@ -454,7 +454,7 @@ const styles = StyleSheet.create({
     padding: spacing.base,
   },
   consentText: { flex: 1, gap: 2 },
-  consentTitle: { fontFamily: fonts.semibold, lineHeight: 19 },
+  consentTitle: { fontFamily: fonts.heading, lineHeight: 19 },
   consentBody: { fontFamily: fonts.regular },
   masterRow: {
     flexDirection: 'row',
@@ -484,7 +484,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   groupText: { flex: 1, gap: 1 },
-  groupTitle: { fontFamily: fonts.semibold },
+  groupTitle: { fontFamily: fonts.heading },
   groupDesc: { fontFamily: fonts.regular },
   item: {
     borderRadius: radius.lg,
@@ -493,7 +493,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   itemTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  itemLabel: { fontFamily: fonts.bold, letterSpacing: 0.7 },
+  itemLabel: { fontFamily: fonts.semibold, letterSpacing: 0.7 },
   statusPill: { borderRadius: radius.pill, paddingHorizontal: spacing.sm, paddingVertical: 3 },
   statusText: { fontFamily: fonts.semibold },
   itemValue: { fontFamily: fonts.regular },

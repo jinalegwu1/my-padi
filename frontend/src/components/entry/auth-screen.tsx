@@ -152,11 +152,24 @@ export default function AuthScreen() {
 
   return (
     <>
-      <EntryDetails
-        title={formCopy[mode].title}
-        description={formCopy[mode].detail}
-        backLabel={recovering ? 'Back to sign in' : countryParam ? 'Back to country selection' : 'Back to chat'}
-        onBack={() => recovering ? changeMode('login') : router.replace(countryParam ? '/onboarding/country' : '/chat')}>
+     <EntryDetails
+  title={formCopy[mode].title}
+  description={formCopy[mode].detail}
+  backLabel={
+    recovering
+      ? 'Back to sign in'
+      : countryParam
+        ? 'Back to country selection'
+        : 'Back to welcome page'
+  }
+  onBack={() =>
+    recovering
+      ? changeMode('login')
+      : router.replace(
+          countryParam ? '/onboarding/country' : '/onboarding/welcome'
+        )
+  }
+>
         <View style={styles.form}>
           {registering ? (
             <>
@@ -337,7 +350,7 @@ export default function AuthScreen() {
 
 const styles = StyleSheet.create({
   form: { gap: spacing.sm },
-  label: { fontFamily: fonts.bold, marginTop: spacing.xs },
+  label: { fontFamily: fonts.semibold, marginTop: spacing.xs },
   input: { minHeight: 50, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingHorizontal: spacing.md, fontFamily: fonts.regular },
   countryButton: { minHeight: 50, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   countryValue: { fontFamily: fonts.regular, flex: 1 },

@@ -2,6 +2,9 @@
 
 export type AppearanceMode = 'system' | 'light' | 'dark';
 
+/** PADI's response presentation: standard is simple, premium adds refined cards and accents. */
+export type ResponsePresentation = 'standard' | 'premium';
+
 export type UserGender = 'female' | 'male' | 'prefer_not_to_say';
 
 export type Country = {
@@ -166,6 +169,7 @@ export type Preferences = {
   languageCode: string;
   displayName: string;
   appearance: AppearanceMode;
+  responsePresentation: ResponsePresentation;
   /** 0.9 – 1.35 accessibility text scale. */
   textScale: number;
   reduceMotion: boolean;

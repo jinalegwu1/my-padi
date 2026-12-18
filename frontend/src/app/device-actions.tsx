@@ -351,7 +351,7 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   content: { padding: spacing.base, gap: spacing.sm, paddingBottom: spacing.xl },
   header: { gap: spacing.sm, marginBottom: spacing.sm },
-  title: { fontFamily: fonts.bold },
+  title: { fontFamily: fonts.heading },
   subtitle: { fontFamily: fonts.regular, lineHeight: 18 },
   notice: { fontFamily: fonts.medium, lineHeight: 18 },
   sheetFields: { gap: spacing.md },

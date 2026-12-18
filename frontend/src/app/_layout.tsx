@@ -1,11 +1,12 @@
 import {
-  PlusJakartaSans_400Regular,
-  PlusJakartaSans_500Medium,
-  PlusJakartaSans_600SemiBold,
-  PlusJakartaSans_700Bold,
-  PlusJakartaSans_800ExtraBold,
-  useFonts,
-} from '@expo-google-fonts/plus-jakarta-sans';
+  DMSans_400Regular,
+  DMSans_400Regular_Italic,
+  DMSans_500Medium,
+  DMSans_600SemiBold,
+  DMSans_700Bold,
+} from '@expo-google-fonts/dm-sans';
+import { Manrope_600SemiBold, Manrope_700Bold } from '@expo-google-fonts/manrope';
+import { useFonts } from 'expo-font';
 import * as Notifications from 'expo-notifications';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -13,7 +14,7 @@ import { useEffect } from 'react';
 import { ActivityIndicator, Platform, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { palette } from '@/constants/theme';
+import { fonts, palette } from '@/constants/theme';
 import { usePreferences } from '@/hooks/use-preferences';
 import { usePushDeviceLifecycle } from '@/hooks/use-push-device-lifecycle';
 import { PreferencesProvider } from '@/hooks/use-preferences';
@@ -99,7 +100,10 @@ function ThemedStack() {
         <Stack.Screen name="device-actions" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="weather" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="auth" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="+not-found" options={{ headerShown: true, title: 'Not found' }} />
+        <Stack.Screen
+          name="+not-found"
+          options={{ headerShown: true, title: 'Not found', headerTitleStyle: { fontFamily: fonts.heading } }}
+        />
       </Stack>
       <StatusBar style={pathname.startsWith('/onboarding/') || pathname === '/auth' || scheme === 'dark' ? 'light' : 'dark'} />
     </ThemeProvider>
@@ -108,11 +112,13 @@ function ThemedStack() {
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
-    PlusJakartaSans_400Regular,
-    PlusJakartaSans_500Medium,
-    PlusJakartaSans_600SemiBold,
-    PlusJakartaSans_700Bold,
-    PlusJakartaSans_800ExtraBold,
+    DMSans_400Regular,
+    DMSans_400Regular_Italic,
+    DMSans_500Medium,
+    DMSans_600SemiBold,
+    DMSans_700Bold,
+    Manrope_600SemiBold,
+    Manrope_700Bold,
   });
 
   useEffect(() => {

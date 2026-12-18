@@ -113,7 +113,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.md,
   },
   headerText: { flex: 1, gap: 2 },
-  title: { fontFamily: fonts.bold },
+  title: { fontFamily: fonts.heading },
   subtitle: { fontFamily: fonts.regular, lineHeight: 18 },
   close: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   body: { flexGrow: 0 },

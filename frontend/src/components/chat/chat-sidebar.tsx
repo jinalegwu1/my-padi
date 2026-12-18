@@ -62,11 +62,11 @@ export function ChatSidebar({
       </View>
       <Pressable accessibilityRole="button" accessibilityLabel="New chat. Start a fresh conversation" onPress={onNewChat} style={styles.newChat}>
         <Ionicons name="create-outline" size={18} color={brand.ink} />
-        <Text style={[styles.label, { color: brand.ink, fontFamily: fonts.bold }]}>New chat</Text>
+        <Text style={[styles.label, { color: brand.ink, fontFamily: fonts.semibold }]}>New chat</Text>
       </Pressable>
       <ScrollView style={styles.body} contentContainerStyle={styles.sections} keyboardShouldPersistTaps="handled">
         <View style={styles.history}>
-          <Text accessibilityRole="header" style={[styles.label, { color: brand.panelMuted, fontFamily: fonts.bold }]}>Chat history</Text>
+          <Text accessibilityRole="header" style={[styles.label, { color: brand.panelMuted, fontFamily: fonts.heading }]}>Chat history</Text>
           {!history.length && <Text style={styles.empty}>Your conversations will appear here.</Text>}
           {history.map(chat => (
             <Pressable key={chat.id} accessibilityRole="button" accessibilityState={{ selected: chat.id === selectedID }}
@@ -110,7 +110,7 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1 },
   drawer: { width: 288, maxWidth: '82%', paddingVertical: 20, paddingHorizontal: 18, gap: 16 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  wordmark: { flex: 1, color: brand.panelGold, fontFamily: fonts.serif, fontSize: 32, letterSpacing: 2.2 },
+  wordmark: { flex: 1, color: brand.panelGold, fontFamily: fonts.heading, fontSize: 32, letterSpacing: 2.2 },
   close: { minWidth: 40, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   label: { color: brand.panelText, fontFamily: fonts.regular, fontSize: 14 },
   newChat: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: brand.panelGold, paddingHorizontal: 16, borderRadius: 13 },

@@ -187,7 +187,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.md,
   },
   headerText: { flex: 1, gap: 2 },
-  title: { fontFamily: fonts.extrabold, letterSpacing: -0.4 },
+  title: { fontFamily: fonts.heading, letterSpacing: -0.4 },
   subtitle: { fontFamily: fonts.regular },
   notice: {
     flexDirection: 'row',
@@ -202,7 +202,7 @@ const styles = StyleSheet.create({
   noticeText: { flex: 1, fontFamily: fonts.medium, lineHeight: 16 },
   list: { paddingHorizontal: spacing.base, paddingBottom: spacing.xxl, gap: spacing.sm },
   sectionTitle: {
-    fontFamily: fonts.bold,
+    fontFamily: fonts.heading,
     letterSpacing: 0.8,
     paddingTop: spacing.md,
     paddingBottom: spacing.sm,

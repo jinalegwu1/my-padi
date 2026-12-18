@@ -125,7 +125,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 1,
   },
-  timeText: { fontFamily: fonts.bold },
+  timeText: { fontFamily: fonts.semibold },
   dateText: { fontFamily: fonts.medium },
   body: { flex: 1, gap: 3 },
   title: { fontFamily: fonts.semibold },

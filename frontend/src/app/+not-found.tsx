@@ -23,6 +23,6 @@ export default function NotFoundScreen() {
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
-  title: { fontFamily: fonts.semibold, textAlign: 'center' },
+  title: { fontFamily: fonts.heading, textAlign: 'center' },
   link: { fontFamily: fonts.semibold },
 });

@@ -197,7 +197,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   rowText: { flex: 1, gap: 2 },
-  rowTitle: { fontFamily: fonts.medium },
+  rowTitle: { fontFamily: fonts.semibold },
   rowSubtitle: { fontFamily: fonts.regular, lineHeight: 17 },
   rowValue: { fontFamily: fonts.medium, maxWidth: 130, textAlign: 'right' },
   sectionHeader: {
@@ -208,7 +208,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   sectionText: { flex: 1, gap: 2 },
-  sectionTitle: { fontFamily: fonts.semibold },
+  sectionTitle: { fontFamily: fonts.heading },
   sectionSubtitle: { fontFamily: fonts.regular, lineHeight: 17 },
   group: {
     borderRadius: radius.lg,

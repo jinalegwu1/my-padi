@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { MarkdownMessage } from '@/components/chat/markdown-message';
+import { PadiResponse } from '@/components/chat/padi-response';
 import { fonts, radius, spacing, useColors, useType } from '@/constants/theme';
 import { VISUALS } from '@/data/visuals';
 import { formatClock } from '@/lib/date';
@@ -49,21 +49,21 @@ export const MessageBubble = memo(function MessageBubble({
     <View style={isUser ? styles.rowEnd : styles.rowStart}>
       <View style={styles.column}>
         <View style={[styles.meta, isUser ? styles.metaEnd : styles.metaStart]}>
-          <Text style={{ fontFamily: fonts.bold, color: colors.muted, fontSize: type.micro }}>{author}</Text>
+          <Text style={{ fontFamily: fonts.heading, color: colors.muted, fontSize: type.micro }}>{author}</Text>
           <Text style={[styles.metaText, { color: colors.muted, fontSize: type.micro }]}>
             {formatClock(message.createdAt)}
           </Text>
         </View>
-        <View
-          style={[
-            styles.bubble,
-            isUser ? styles.userBubble : styles.padiBubble,
-            {
-              backgroundColor: isUser ? colors.userBubble : colors.padiBubble,
-              borderColor: isUser ? colors.userBubble : colors.border,
-            },
-          ]}>
-          {isUser ? (
+        {isUser ? (
+          <View
+            style={[
+              styles.bubble,
+              styles.userBubble,
+              {
+                backgroundColor: colors.userBubble,
+                borderColor: colors.userBubble,
+              },
+            ]}>
             <Text
               selectable
               style={[
@@ -71,15 +71,15 @@ export const MessageBubble = memo(function MessageBubble({
                 {
                   color: colors.userBubbleText,
                   fontSize: type.body,
-                  lineHeight: type.lineHeight(type.body),
+                  lineHeight: type.lineHeightRelaxed(type.body),
                 },
               ]}>
               {message.text}
             </Text>
-          ) : (
-            <MarkdownMessage text={message.text} />
-          )}
-        </View>
+          </View>
+        ) : (
+          <PadiResponse text={message.text} />
+        )}
 
         {message.visual ? <VisualBlockView block={message.visual} /> : null}
 
@@ -265,7 +265,7 @@ function TypingDots() {
           key={i}
           style={[
             styles.dot,
-            { backgroundColor: colors.muted, opacity: 0.4 + i * 0.2 },
+            { backgroundColor: colors.accent, opacity: 0.4 + i * 0.2 },
           ]}
         />
       ))}
@@ -283,7 +283,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.base,
     paddingVertical: spacing.md,
   },
-  padiBubble: { borderTopStartRadius: 4 },
+  padiBubble: { borderTopStartRadius: 6 },
   userBubble: { borderTopEndRadius: 4 },
   text: { fontFamily: fonts.regular },
   meta: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
@@ -308,7 +308,7 @@ const styles = StyleSheet.create({
   },
   visualImage: { width: '100%', backgroundColor: '#0A0F1E' },
   visualBody: { padding: spacing.md, gap: spacing.xs },
-  visualTitle: { fontFamily: fonts.semibold },
+  visualTitle: { fontFamily: fonts.heading },
   visualCaption: { fontFamily: fonts.regular, lineHeight: 17 },
   stepList: { gap: spacing.sm, marginTop: spacing.xs },
   stepRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
@@ -319,13 +319,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stepIndexText: { fontFamily: fonts.bold },
+  stepIndexText: { fontFamily: fonts.semibold },
   stepText: { flex: 1, gap: 1 },
   stepTitle: { fontFamily: fonts.semibold },
-  stepDetail: { fontFamily: fonts.regular, lineHeight: 17 },
+  stepDetail: { fontFamily: fonts.regular, lineHeight: 21 },
   bulletRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
   bullet: { width: 6, height: 6, borderRadius: 3, marginTop: 7 },
-  bulletText: { flex: 1, fontFamily: fonts.regular, lineHeight: 20 },
+  bulletText: { flex: 1, fontFamily: fonts.regular, lineHeight: 21 },
   diagramRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs },
   diagramNode: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   diagramCircle: {

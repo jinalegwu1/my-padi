@@ -24,7 +24,7 @@ import { useTranslation } from '@/hooks/use-translation';
 import { formatTimeLabel, timeSlots } from '@/lib/date';
 import { selectAccountCountry, syncAccountCountry } from '@/lib/account-country';
 import { readSession, subscribeSession } from '@/lib/session';
-import type { AppearanceMode, CheckInPreferences, CheckInPreferencesPatch } from '@/types';
+import type { AppearanceMode, CheckInPreferences, CheckInPreferencesPatch, ResponsePresentation } from '@/types';
 
 type CheckInTimeTarget = 'morning_time' | 'afternoon_time' | 'evening_time' | 'quiet_hours_start' | 'quiet_hours_end';
 
@@ -88,6 +88,10 @@ export default function SettingsScreen() {
     { value: 'light', label: t('settings.appearance.light') },
     { value: 'dark', label: t('settings.appearance.dark') },
   ];
+  const responseStyleOptions: { value: ResponsePresentation; label: string }[] = [
+    { value: 'standard', label: t('settings.responseStyle.standard') },
+    { value: 'premium', label: t('settings.responseStyle.premium') },
+  ];
 
   return (
     <SafeAreaView
@@ -123,6 +127,32 @@ export default function SettingsScreen() {
             value={country ? `${country.flag} ${country.name}` : 'Not set'}
             onPress={() => setCountryOpen(true)}
           />
+
+{/* About */}
+<SectionHeader title={t('settings.about')} />
+<SettingsGroup>
+  <SettingRow
+    icon="home-outline"
+    title="Visit PADI welcome page"
+    subtitle="Return to the welcome page whenever you want."
+    onPress={() => router.push('/onboarding/welcome')}
+  />
+</SettingsGroup>
+
+<View
+  style={[styles.aboutCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+  <Text
+    style={[
+      styles.aboutText,
+      { color: colors.textSecondary, fontSize: type.bodySmall, lineHeight: type.lineHeight(type.bodySmall) },
+    ]}>
+    {t('settings.about.body')}
+  </Text>
+  <Text style={[styles.aboutVersion, { color: colors.muted, fontSize: type.micro }]}>
+    My PADI · version 1.0.0
+  </Text>
+</View>
+
         </SettingsGroup>
 
         <PasswordSettings />
@@ -246,21 +276,21 @@ export default function SettingsScreen() {
                   style={[
                     styles.swatch,
                     {
-                      backgroundColor: scheme === 'light' ? '#F8FAFC' : '#0A0F1E',
+                      backgroundColor: scheme === 'light' ? '#FAF9F4' : '#14251F',
                       borderColor: colors.border,
                     },
                   ]}>
                   <View
                     style={[
                       styles.swatchBubble,
-                      { backgroundColor: scheme === 'light' ? '#536DFE' : '#7C8CFF' },
+                      { backgroundColor: scheme === 'light' ? '#245943' : '#B2D8B7' },
                     ]}
                   />
                   <View
                     style={[
                       styles.swatchBubble,
                       styles.swatchBubbleAlt,
-                      { backgroundColor: scheme === 'light' ? '#E4E8F2' : '#25304A' },
+                      { backgroundColor: scheme === 'light' ? '#D6DDD2' : '#3D5449' },
                     ]}
                   />
                 </View>
@@ -269,6 +299,28 @@ export default function SettingsScreen() {
                 </Text>
               </View>
             ))}
+          </View>
+          <View style={[styles.presentationBlock, { borderTopColor: colors.border }]}>
+            <Text style={[styles.presentationTitle, { color: colors.text, fontSize: type.bodySmall }]}>
+              {t('settings.responseStyle')}
+            </Text>
+            <Text
+              style={[
+                styles.presentationHint,
+                {
+                  color: colors.muted,
+                  fontSize: type.caption,
+                  lineHeight: type.lineHeightRelaxed(type.caption),
+                },
+              ]}>
+              {t('settings.responseStyle.hint')}
+            </Text>
+            <SegmentedControl
+              options={responseStyleOptions}
+              value={preferences.responsePresentation}
+              onChange={(value) => update({ responsePresentation: value })}
+              accessibilityLabel={t('settings.responseStyle')}
+            />
           </View>
         </View>
 
@@ -589,7 +641,7 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   content: { padding: spacing.base, paddingBottom: spacing.xxxl, gap: spacing.sm },
   header: { gap: 2, marginBottom: spacing.sm },
-  title: { fontFamily: fonts.extrabold, letterSpacing: -0.4 },
+  title: { fontFamily: fonts.heading, letterSpacing: -0.4 },
   subtitle: { fontFamily: fonts.regular },
   appearanceCard: {
     borderRadius: radius.lg,
@@ -611,6 +663,9 @@ const styles = StyleSheet.create({
   swatchBubble: { height: 12, width: '62%', borderRadius: 6 },
   swatchBubbleAlt: { width: '42%' },
   swatchLabel: { fontFamily: fonts.medium },
+  presentationBlock: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: spacing.md, gap: spacing.xs },
+  presentationTitle: { fontFamily: fonts.semibold },
+  presentationHint: { fontFamily: fonts.regular, marginBottom: spacing.xs },
   textSizeRow: { paddingHorizontal: spacing.base, paddingVertical: spacing.md, gap: spacing.md },
   textSizeHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   iconChip: {

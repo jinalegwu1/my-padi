@@ -54,7 +54,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: spacing.xs,
   },
-  title: { fontFamily: fonts.semibold, textAlign: 'center' },
+  title: { fontFamily: fonts.heading, textAlign: 'center' },
   message: { fontFamily: fonts.regular, textAlign: 'center', lineHeight: 21 },
   action: { alignSelf: 'stretch', marginTop: spacing.sm },
 });

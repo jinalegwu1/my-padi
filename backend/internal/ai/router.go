@@ -206,13 +206,18 @@ func (router *Router) generate(ctx context.Context, request Request, stream *tex
 	return Response{}, lastErr
 }
 
+
 func shouldAdvanceProviderChain(err error) bool {
-	if errors.Is(err, ErrCircuitOpen) || errors.Is(err, ErrUsageLimitReached) {
-		return true
-	}
-	var providerErr *ProviderError
-	return errors.As(err, &providerErr)
+    if errors.Is(err, ErrCircuitOpen) ||
+        errors.Is(err, ErrUsageLimitReached) ||
+        errors.Is(err, context.DeadlineExceeded) {
+        return true
+    }
+
+    var providerErr *ProviderError
+    return errors.As(err, &providerErr)
 }
+
 
 // GenerateWithModel bypasses task routing for explicit tests and evaluations.
 func (router *Router) GenerateWithModel(ctx context.Context, modelID string, request Request) (Response, error) {

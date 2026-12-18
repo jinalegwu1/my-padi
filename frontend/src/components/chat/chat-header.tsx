@@ -31,5 +31,5 @@ export function ChatHeader({ onOpenMenu, menuOpen = false }: { onOpenMenu?: () =
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, paddingVertical: 10 },
   menu: { width: 42, height: 44, alignItems: 'center', justifyContent: 'center' },
-  name: { fontFamily: fonts.serif, fontWeight: 'bold', letterSpacing: 1.2 },
+  name: { fontFamily: fonts.heading, letterSpacing: 1.2 },
 });

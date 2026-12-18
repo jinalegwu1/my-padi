@@ -1,6 +1,7 @@
-import { Platform, useColorScheme } from 'react-native';
+import { Platform, useColorScheme, type ViewStyle } from 'react-native';
 
 import { usePreferences } from '@/hooks/use-preferences';
+import type { ResponsePresentation } from '@/types';
 
 // Colours from PADI's original welcome screen and conversation panel.
 export const brand = {
@@ -38,6 +39,10 @@ const light = {
   primarySoft: '#EDF0FF',
   accent: '#8B6BF3',
   accentSoft: '#F2EDFF',
+  gold: '#B78A3F',
+  goldSoft: '#F5E9CF',
+  burgundy: '#59091C',
+  burgundySoft: '#F2E0E5',
   userBubble: '#536DFE',
   userBubbleText: '#FFFFFF',
   padiBubble: '#FFFFFF',
@@ -75,6 +80,10 @@ const dark: typeof light = {
   primarySoft: '#1B2340',
   accent: '#B9A2FF',
   accentSoft: '#241E3D',
+  gold: '#D9B96F',
+  goldSoft: '#3B2D1B',
+  burgundy: '#9B203E',
+  burgundySoft: '#321923',
   userBubble: '#4C63F0',
   userBubbleText: '#FFFFFF',
   padiBubble: '#141B2D',
@@ -209,6 +218,97 @@ const chatDark: typeof light = {
 
 export const chatPalette: Record<ColorScheme, Colors> = { light: chatLight, dark: chatDark };
 
+// Premium keeps the warm paper-and-ink feel but shifts the conversation into
+// PADI's burgundy and gold palette for a more refined response presentation.
+const premiumChatLight: Colors = {
+  ...chatLight,
+  scheme: 'light',
+  background: '#FAF4E9',
+  backgroundAlt: '#F4E8D4',
+  card: '#FFFBF2',
+  cardMuted: '#F8EEDC',
+  elevated: '#FFFBF2',
+  text: '#281C1D',
+  textSecondary: '#3B2D2D',
+  muted: '#7D6A5E',
+  border: '#E3D0B2',
+  borderStrong: '#C9AE7D',
+  primary: '#59091C',
+  primaryPressed: '#430611',
+  onPrimary: '#FFF9EE',
+  primarySoft: '#F2E0E5',
+  accent: '#B78A3F',
+  accentSoft: '#F7ECD6',
+  gold: '#B78A3F',
+  goldSoft: '#F7ECD6',
+  burgundy: '#59091C',
+  burgundySoft: '#F2E0E5',
+  userBubble: '#59091C',
+  userBubbleText: '#FFF9EF',
+  padiBubble: '#FFFBF2',
+  padiBubbleText: '#2B2020',
+  danger: '#9A342C',
+  dangerSoft: '#FEF3F2',
+  success: '#246448',
+  successSoft: '#E7F3E8',
+  warning: '#894B12',
+  warningSoft: '#FFF6E8',
+  overlay: 'rgba(40, 20, 15, 0.5)',
+  scrim: 'rgba(89, 9, 28, 0.06)',
+  focus: '#B78A3F',
+  orbCore: '#59091C',
+  orbGlow: '#D8B46D',
+  tabBar: '#FFFBF2',
+  inputBackground: '#FFFBF2',
+};
+
+const premiumChatDark: Colors = {
+  ...chatDark,
+  scheme: 'dark',
+  background: '#0F0C0C',
+  backgroundAlt: '#171213',
+  card: '#1B1516',
+  cardMuted: '#251C1D',
+  elevated: '#251C1D',
+  text: '#FBF5E9',
+  textSecondary: '#EEE2D3',
+  muted: '#B7A596',
+  border: '#3B2C25',
+  borderStrong: '#5A4538',
+  primary: '#D9B96F',
+  primaryPressed: '#C7A85C',
+  onPrimary: '#2B1C0D',
+  primarySoft: '#3B2D1B',
+  accent: '#D9B96F',
+  accentSoft: '#3B2D1B',
+  gold: '#D9B96F',
+  goldSoft: '#3B2D1B',
+  burgundy: '#7B1430',
+  burgundySoft: '#321923',
+  userBubble: '#7B1430',
+  userBubbleText: '#FFF9EE',
+  padiBubble: '#1B1516',
+  padiBubbleText: '#FBF5E9',
+  danger: '#FFB4A6',
+  dangerSoft: '#43271E',
+  success: '#A6D8B2',
+  successSoft: '#193B2A',
+  warning: '#EDC072',
+  warningSoft: '#402E1C',
+  overlay: 'rgba(0, 0, 0, 0.72)',
+  scrim: 'rgba(255, 255, 255, 0.06)',
+  focus: '#F3DCA8',
+  orbCore: '#9B203E',
+  orbGlow: '#D9B96F',
+  tabBar: '#1B1516',
+  inputBackground: '#1B1516',
+};
+
+export const premiumChatPalette: Record<ColorScheme, Colors> = {
+  light: premiumChatLight,
+  dark: premiumChatDark,
+};
+
 const chatHighContrast: Record<ColorScheme, Partial<Colors>> = {
   light: {
     text: '#0c2119', textSecondary: '#19372f', muted: '#203f30',
@@ -228,9 +328,89 @@ export function useColors(surface?: 'chat'): Colors {
   const { preferences } = usePreferences();
   const mode = preferences.appearance;
   const scheme: ColorScheme = mode === 'system' ? (system === 'dark' ? 'dark' : 'light') : mode;
-  const base = surface === 'chat' ? chatPalette[scheme] : palette[scheme];
+  const base = surface === 'chat'
+    ? preferences.responsePresentation === 'premium'
+      ? premiumChatPalette[scheme]
+      : chatPalette[scheme]
+    : palette[scheme];
   if (!preferences.highContrast) return base;
   return { ...base, ...(surface === 'chat' ? chatHighContrast : highContrastOverrides)[scheme] };
+}
+
+export type PadiPresentation = {
+  mode: ResponsePresentation;
+  premium: boolean;
+  accent: string;
+  accentStrong: string;
+  accentSoft: string;
+  surface: string;
+  surfaceAlt: string;
+  border: string;
+  text: string;
+  muted: string;
+  heading: string;
+  emphasis: string;
+  codeBackground: string;
+  codeBorder: string;
+  quoteBackground: string;
+  quoteBorder: string;
+  link: string;
+  cardShadow: ViewStyle | null;
+};
+
+/** Resolved visual tokens for PADI's generated responses. */
+export function usePadiPresentation(): PadiPresentation {
+  const colors = useColors('chat');
+  const { preferences } = usePreferences();
+  const premium = preferences.responsePresentation === 'premium';
+
+  if (premium) {
+    const light = colors.scheme === 'light';
+    const heading = preferences.highContrast ? colors.text : light ? colors.burgundy : colors.gold;
+    return {
+      mode: 'premium',
+      premium: true,
+      accent: preferences.highContrast ? colors.primary : colors.gold,
+      accentStrong: heading,
+      accentSoft: colors.goldSoft,
+      surface: colors.padiBubble,
+      surfaceAlt: colors.cardMuted,
+      border: preferences.highContrast ? colors.borderStrong : light ? '#DFC595' : colors.borderStrong,
+      text: colors.padiBubbleText,
+      muted: colors.muted,
+      heading,
+      emphasis: heading,
+      codeBackground: light ? '#F8EEDC' : '#120E0E',
+      codeBorder: preferences.highContrast ? colors.borderStrong : light ? colors.border : colors.border,
+      quoteBackground: light ? '#F7ECD6' : '#241A1A',
+      quoteBorder: preferences.highContrast ? colors.primary : colors.gold,
+      link: preferences.highContrast ? colors.primary : heading,
+      cardShadow: light
+        ? { shadowColor: '#2A160F', shadowOpacity: 0.16, shadowRadius: 20, shadowOffset: { width: 0, height: 8 }, elevation: 3 }
+        : { shadowColor: '#000000', shadowOpacity: 0.4, shadowRadius: 22, shadowOffset: { width: 0, height: 10 }, elevation: 4 },
+    };
+  }
+
+  return {
+    mode: 'standard',
+    premium: false,
+    accent: colors.accent,
+    accentStrong: colors.primary,
+    accentSoft: colors.accentSoft,
+    surface: colors.padiBubble,
+    surfaceAlt: colors.cardMuted,
+    border: colors.border,
+    text: colors.padiBubbleText,
+    muted: colors.muted,
+    heading: colors.text,
+    emphasis: colors.text,
+    codeBackground: colors.cardMuted,
+    codeBorder: colors.border,
+    quoteBackground: colors.cardMuted,
+    quoteBorder: colors.accent,
+    link: colors.primary,
+    cardShadow: null,
+  };
 }
 
 /** Colours for an explicit scheme (used by the appearance preview swatches). */
@@ -259,12 +439,21 @@ export const radius = {
 };
 
 export const fonts = {
-  serif: Platform.select({ ios: 'Georgia', web: 'Georgia, "Times New Roman", serif', default: 'serif' }),
-  regular: 'PlusJakartaSans_400Regular',
-  medium: 'PlusJakartaSans_500Medium',
-  semibold: 'PlusJakartaSans_600SemiBold',
-  bold: 'PlusJakartaSans_700Bold',
-  extrabold: 'PlusJakartaSans_800ExtraBold',
+  heading: 'Manrope_700Bold',
+  headingSemi: 'Manrope_600SemiBold',
+  regular: 'DMSans_400Regular',
+  medium: 'DMSans_500Medium',
+  semibold: 'DMSans_600SemiBold',
+  bold: 'DMSans_700Bold',
+  extrabold: 'Manrope_700Bold',
+  serif: 'Manrope_700Bold',
+  italic: 'DMSans_400Regular_Italic',
+  mono: Platform.select({
+    ios: 'Menlo',
+    android: 'monospace',
+    web: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    default: 'monospace',
+  }),
 };
 
 export type TypeScale = {
@@ -277,6 +466,8 @@ export type TypeScale = {
   caption: number;
   micro: number;
   lineHeight: (size: number) => number;
+  lineHeightTight: (size: number) => number;
+  lineHeightRelaxed: (size: number) => number;
 };
 
 /** Font sizes multiplied by the user's accessibility text scale. */
@@ -293,6 +484,8 @@ export function useType(): TypeScale {
     caption: Math.round(12.5 * s),
     micro: Math.round(11 * s),
     lineHeight: (size: number) => Math.round(size * 1.45),
+    lineHeightTight: (size: number) => Math.round(size * 1.3),
+    lineHeightRelaxed: (size: number) => Math.round(size * 1.58),
   };
 }
 

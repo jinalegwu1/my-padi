@@ -217,7 +217,7 @@ export default function ConversationScreen() {
               : 'Set EXPO_PUBLIC_API_URL to connect this app to the backend, then sign in.')}
           </Text>
           <Pressable accessibilityRole="button" onPress={() => router.push('/auth')} style={[styles.gateButton, { backgroundColor: colors.primary }]}>
-            <Text style={{ fontFamily: fonts.bold, color: colors.onPrimary }}>Continue to sign in</Text>
+            <Text style={{ fontFamily: fonts.semibold, color: colors.onPrimary }}>Continue to sign in</Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -313,7 +313,7 @@ const styles = StyleSheet.create({
   thread: { width: '100%', maxWidth: 768, flex: 1, alignSelf: 'center' },
   list: { paddingHorizontal: spacing.base, paddingTop: spacing.xl, gap: 26, paddingBottom: spacing.base },
   gate: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: spacing.lg },
-  gateTitle: { fontFamily: fonts.serif, textAlign: 'center' },
+  gateTitle: { fontFamily: fonts.heading, textAlign: 'center' },
   gateMessage: { fontFamily: fonts.regular, lineHeight: 25, textAlign: 'center', maxWidth: 416 },
   gateButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 22, borderRadius: 30 },
   keyboardHelp: { fontFamily: fonts.regular, textAlign: 'center', paddingBottom: 12 },

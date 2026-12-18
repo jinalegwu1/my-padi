@@ -63,11 +63,11 @@ export default function WelcomeScreen() {
 
 const styles = StyleSheet.create({
   hero: { flexDirection: 'row', alignItems: 'center' },
-  heading: { fontFamily: fonts.serif, color: brand.cream },
+  heading: { fontFamily: fonts.heading, color: brand.cream },
   frame: { width: '100%', maxWidth: 368, borderColor: '#a9905b', borderWidth: 1, backgroundColor: '#2a4638' },
   portrait: { width: '100%', height: '100%', overflow: 'hidden' },
   features: { paddingBottom: 24 },
   feature: { borderTopWidth: 1, borderColor: '#577567', paddingVertical: 14, gap: 6 },
-  featureTitle: { fontFamily: fonts.serif, color: brand.gold },
+  featureTitle: { fontFamily: fonts.heading, color: brand.gold },
   description: { fontFamily: fonts.regular, color: brand.mist },
 });

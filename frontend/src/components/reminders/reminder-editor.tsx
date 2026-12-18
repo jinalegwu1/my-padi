@@ -260,7 +260,7 @@ const styles = StyleSheet.create({
     gap: 1,
   },
   chipWeekday: { fontFamily: fonts.medium },
-  chipDay: { fontFamily: fonts.bold },
+  chipDay: { fontFamily: fonts.semibold },
   timeChip: {
     borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
