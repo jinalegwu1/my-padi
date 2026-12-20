@@ -1,6 +1,6 @@
-import { Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
-import { brand } from '@/constants/theme';
+import { PadiLogo } from '@/components/padi-logo';
 
 export function PadiAvatar({ size = 40, framed = false, style }: {
   size?: number;
@@ -10,11 +10,10 @@ export function PadiAvatar({ size = 40, framed = false, style }: {
   return (
     <View style={[
       { width: size, height: size },
-      framed && { backgroundColor: brand.panel, borderRadius: size * 0.3, padding: size * 0.14 },
+      framed && { borderRadius: size / 2, overflow: 'hidden' },
       style,
     ]}>
-      <Image accessible={false} source={require('../../assets/images/onboarding/gold-knot.png')}
-        resizeMode="contain" style={styles.knot} />
+      <PadiLogo size={size} style={styles.knot} />
     </View>
   );
 }

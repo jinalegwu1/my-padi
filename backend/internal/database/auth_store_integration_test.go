@@ -59,6 +59,16 @@ func TestPostgresAuthenticationAndUsageIntegration(t *testing.T) {
 	if user.ID != session.User.ID || user.FullName != "Integration Test" {
 		t.Fatalf("authenticated user = %+v, want registration profile", user)
 	}
+	if session.User.Entitlement != auth.EntitlementStandard || user.Entitlement != auth.EntitlementStandard {
+		t.Fatalf("new account entitlement = %q / %q, want standard", session.User.Entitlement, user.Entitlement)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE users SET entitlement = 'premium' WHERE id = $1`, user.ID); err != nil {
+		t.Fatalf("set premium entitlement: %v", err)
+	}
+	premiumUser, err := service.Authenticate(ctx, session.Token)
+	if err != nil || premiumUser.Entitlement != auth.EntitlementPremium {
+		t.Fatalf("resolved entitlement = %q, err = %v, want premium", premiumUser.Entitlement, err)
+	}
 	for _, step := range []struct {
 		code string
 		seed bool
@@ -89,6 +99,9 @@ func TestPostgresAuthenticationAndUsageIntegration(t *testing.T) {
 	}
 	if signedIn.User.ID != user.ID || signedIn.Token == session.Token {
 		t.Fatal("sign-in did not issue a fresh session for the registered account")
+	}
+	if signedIn.User.Entitlement != auth.EntitlementPremium {
+		t.Fatalf("login entitlement = %q, want premium", signedIn.User.Entitlement)
 	}
 	recovery := auth.PasswordRecovery{PhoneNumber: phoneNumber, DateOfBirth: "1991-01-01", Password: "fresh6"}
 	if err := service.RecoverPassword(ctx, recovery, ""); !errors.Is(err, auth.ErrRecoveryMismatch) {

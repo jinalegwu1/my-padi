@@ -2,7 +2,7 @@ import { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Markdown, { MarkdownIt, type RenderRules } from 'react-native-markdown-display';
 
-import { fonts, radius, spacing, usePadiPresentation, useType } from '@/constants/theme';
+import { fonts, radius, spacing, usePadiPresentation } from '@/constants/theme';
 
 // Keep replies as native text. Image content uses the app's existing visual
 // blocks rather than loading model-generated remote image URLs.
@@ -59,7 +59,18 @@ const rules: RenderRules = {
 
 export const MarkdownMessage = memo(function MarkdownMessage({ text }: { text: string }) {
   const presentation = usePadiPresentation();
-  const type = useType();
+  const scale = presentation.textScale ?? 1;
+  const type = {
+    heading: 17 * scale,
+    subheading: 15.5 * scale,
+    body: 13.2 * scale,
+    bodySmall: 12 * scale,
+    caption: 11.2 * scale,
+    micro: 10.2 * scale,
+    lineHeight: (size: number) => Math.round(size * 1.48),
+    lineHeightTight: (size: number) => Math.round(size * 1.25),
+    lineHeightRelaxed: (size: number) => Math.round(size * 1.56),
+  };
 
   const markdownStyle = useMemo(() => {
     const bodySize = type.body;
@@ -276,7 +287,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({ text }: { text: s
         borderBottomWidth: 1,
       },
     };
-  }, [presentation, type]);
+  }, [presentation, scale]);
 
   return (
     <Markdown

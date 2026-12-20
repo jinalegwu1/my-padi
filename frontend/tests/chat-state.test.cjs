@@ -27,7 +27,12 @@ async function fixture(initialMessages = []) {
   let id = 0;
   const exported = loadTS('src/state/chat-context.tsx', {
     '@/data/mock-conversations': { WELCOME_MESSAGE: 'Welcome', nextId: prefix => `${prefix}-${++id}` },
-    '@/hooks/use-persistent-state': { usePersistentState: () => { const [items, update] = React.useState(initialMessages); return [items, update, 'ready']; } },
+    '@/hooks/use-persistent-state': {
+      usePersistentState: (key) => {
+        const [items, update] = React.useState(key === 'conversation-meta' ? {} : initialMessages);
+        return [items, update, 'ready'];
+      },
+    },
     '@/lib/api': api, '@/lib/config': { hasBackend: true }, '@/lib/chat-context': context,
     '@/lib/greeting': loadTS('src/lib/greeting.ts'),
     '@/lib/session': {
@@ -43,6 +48,10 @@ async function fixture(initialMessages = []) {
     calls, feedbackCalls, api, get text() { return text; },
     backend: fn => { backend = fn; },
     switchAccount: async () => act(async () => { session = { token: 'b-token', user: { id: 'b' } }; listeners.forEach(fn => fn()); }),
+    refreshSession: async (entitlement) => act(async () => {
+      session = { ...session, user: { ...session.user, entitlement } };
+      listeners.forEach(fn => fn());
+    }),
     close: async () => act(async () => root.unmount()),
   };
 }
@@ -73,35 +82,37 @@ test('first text greeting uses real chat guidance without displaying a synthetic
     f.backend(async () => ({ reply: 'Hey! Good to see you. What has your day been up to?', memory_revision: 0 }));
     await act(async () => { assert.equal((await f.text.greet('a', 'fr-FR')).status, 'sent'); });
     assert.equal(f.calls[0][4], 'fr-FR');
-    assert.ok(JSON.parse(f.calls[0][1][0].content.split('\n')[1]).gist_seed);
+    assert.deepEqual(f.calls[0][1], []);
     assert.equal(f.text.messages.length, 1);
     assert.equal(f.text.messages[0].role, 'padi');
     assert.equal(f.text.messages[0].backendUserID, 'a');
+    assert.deepEqual(f.text.messages[0].checkIn, {
+      gist_seed: '', recent_topics: [], recent_welcomes: [],
+    });
     await act(async () => { await f.text.send('My day is going well.', 'a'); });
-    assert.equal(f.calls[1][1][0].content, f.calls[0][1][0].content);
-    assert.equal(f.calls[1][1][1].content, 'Hey! Good to see you. What has your day been up to?');
-    assert.equal(f.calls[1][1].length, 3);
+    assert.deepEqual(f.calls[1][1], [
+      { role: 'assistant', content: 'Hey! Good to see you. What has your day been up to?' },
+      { role: 'user', content: 'My day is going well.' },
+    ]);
   } finally { await f.close(); }
 });
 
-test('fresh check-ins rotate public cues, isolate accounts, and reopen the exact conversation', async () => {
+test('fresh greetings carry no synthetic turn, isolate accounts, and reopen the exact conversation', async () => {
   const f = await fixture();
-  const readCue = () => JSON.parse(f.calls.at(-1)[1].at(-1).content.split('\n')[1]);
+  const currentCue = () => f.text.messages.find(m => m.role === 'padi')?.checkIn;
   try {
     const firstID = f.text.conversationID;
     f.backend(async () => ({ reply: 'My padi! Welcome back.', memory_revision: 0 }));
     await act(async () => { await f.text.greet('a'); });
-    const first = readCue();
+    assert.deepEqual(f.calls[0][1], []);
+    assert.deepEqual(currentCue(), { gist_seed: '', recent_topics: [], recent_welcomes: [] });
     await act(async () => { await f.text.send('Private interview details', 'a'); });
     await act(async () => { f.text.newChat(); });
     assert.equal(f.text.messages.length, 0);
     await act(async () => { await f.text.greet('a'); });
-    const second = readCue();
-    assert.notEqual(second.gist_seed, first.gist_seed);
-    assert.ok(second.recent_topics.includes(first.gist_seed));
-    assert.ok(second.recent_welcomes.includes('my padi'));
-    assert.equal(f.calls.at(-1)[1].length, 1);
-    assert.doesNotMatch(JSON.stringify(second), /interview/i);
+    assert.deepEqual(f.calls.at(-1)[1], []);
+    assert.doesNotMatch(JSON.stringify(f.calls.at(-1)[1]), /interview/i);
+    assert.deepEqual(currentCue(), { gist_seed: '', recent_topics: [], recent_welcomes: [] });
     assert.equal(f.text.historyFor('a').length, 2);
     await act(async () => { f.text.selectConversation(firstID); });
     assert.equal(f.text.messages.find(m => m.role === 'user').text, 'Private interview details');
@@ -109,9 +120,28 @@ test('fresh check-ins rotate public cues, isolate accounts, and reopen the exact
     assert.ok(f.calls.at(-1)[1].some(m => m.content === 'Private interview details'));
     await f.switchAccount();
     await act(async () => { await f.text.greet('b'); });
-    assert.deepEqual(readCue().recent_topics, []);
-    assert.deepEqual(readCue().recent_welcomes, []);
+    assert.deepEqual(f.calls.at(-1)[1], []);
+    assert.deepEqual(currentCue().recent_topics, []);
+    assert.deepEqual(currentCue().recent_welcomes, []);
     assert.equal(f.text.historyFor('b').length, 1);
+  } finally { await f.close(); }
+});
+
+test('refreshing the same account plan keeps the active conversation intact', async () => {
+  const f = await fixture();
+  try {
+    await act(async () => { await f.text.greet('a'); });
+    await act(async () => { await f.text.send('Keep this thread open', 'a'); });
+    const activeID = f.text.conversationID;
+    assert.equal(f.text.messages.length, 3);
+
+    await f.refreshSession('premium');
+    assert.equal(f.text.conversationID, activeID, 'plan refresh must not start a new conversation');
+    assert.equal(f.text.messages.length, 3, 'plan refresh must preserve visible messages');
+
+    await f.switchAccount();
+    assert.notEqual(f.text.conversationID, activeID, 'account change must start a fresh conversation');
+    assert.equal(f.text.messages.length, 0);
   } finally { await f.close(); }
 });
 
@@ -241,5 +271,84 @@ test('response feedback sends only a rating for the owning account and updates i
     await assert.rejects(f.text.rateResponse(messageID, 'not_helpful'), /Sign in to rate/);
     assert.equal(f.feedbackCalls.length, 1);
     assert.equal(replyID, 'sent');
+  } finally { await f.close(); }
+});
+
+test('conversation metadata renames and deletes without leaking across accounts', async () => {
+  const f = await fixture();
+  try {
+    await act(async () => { await f.text.send('Plan my week', 'a'); });
+    const firstID = f.text.conversationID;
+    assert.equal(f.text.historyFor('a')[0].title, 'Plan my week');
+    await act(async () => { f.text.renameConversation('a', firstID, 'Weekly reset'); });
+    assert.equal(f.text.historyFor('a')[0].title, 'Weekly reset');
+    assert.equal(f.text.conversationID, firstID);
+
+    await f.switchAccount();
+    await act(async () => { await f.text.send('Private B question', 'b'); });
+    assert.equal(f.text.historyFor('a')[0].title, 'Weekly reset');
+    assert.equal(f.text.historyFor('b').length, 1);
+    assert.equal(f.text.historyFor('b')[0].title, 'Private B question');
+    const bID = f.text.conversationID;
+    await act(async () => { f.text.deleteConversation('b', bID); });
+    assert.equal(f.text.historyFor('b').length, 0);
+    assert.notEqual(f.text.conversationID, bID);
+    assert.equal(f.text.historyFor('a')[0].title, 'Weekly reset');
+  } finally { await f.close(); }
+});
+
+test('a failed send keeps the user turn inline and retries without duplicating context', async () => {
+  const f = await fixture();
+  try {
+    await act(async () => { await f.text.send('Earlier context', 'a'); });
+    f.backend(async () => { throw new Error('The test service is unavailable.'); });
+    await act(async () => {
+      assert.equal(await f.text.send('Please answer this', 'a'), 'failed');
+    });
+    const failed = f.text.messages.at(-1);
+    assert.equal(failed.role, 'user');
+    assert.equal(failed.failed, true);
+    assert.equal(failed.error, 'The test service is unavailable.');
+    assert.equal(f.text.messages.some(message => message.pending), false);
+
+    f.backend(async () => ({ reply: 'Recovered reply', memory_revision: 7 }));
+    let result;
+    await act(async () => { result = await f.text.retryMessage(failed.id, 'a'); });
+    assert.equal(result.status, 'sent');
+    assert.deepEqual(f.calls.at(-1)[1].map(item => item.content), [
+      'Earlier context', 'Real reply 😊', 'Please answer this',
+    ]);
+    assert.deepEqual(f.text.messages.map(message => message.text), [
+      'Earlier context', 'Real reply 😊', 'Please answer this', 'Recovered reply',
+    ]);
+    assert.equal(f.text.messages[2].failed, undefined);
+  } finally { await f.close(); }
+});
+
+test('a partial streamed reply can be retried without repeating the interrupted turn', async () => {
+  const f = await fixture();
+  try {
+    await act(async () => { await f.text.send('My project is PADI.', 'a'); });
+    f.backend(async (_token, _messages, _revision, _signal, onText) => {
+      onText('Part of the reply');
+      throw new Error('Stream interrupted');
+    });
+    await act(async () => {
+      const result = await f.text.sendStreamingText('Explain it again.', 'a', new AbortController().signal, () => {});
+      assert.equal(result.status, 'failed');
+    });
+    const partial = f.text.messages.at(-1);
+    assert.equal(partial.partial, true);
+
+    f.backend(async () => ({ reply: 'Complete reply.', memory_revision: 7 }));
+    let result;
+    await act(async () => { result = await f.text.retryMessage(partial.id, 'a'); });
+    assert.equal(result.status, 'sent');
+    assert.deepEqual(f.calls.at(-1)[1].map(item => item.content), [
+      'My project is PADI.', 'Real reply 😊', 'Explain it again.',
+    ]);
+    assert.deepEqual(f.text.messages.map(message => message.text), [
+      'My project is PADI.', 'Real reply 😊', 'Explain it again.', 'Complete reply.',
+    ]);
   } finally { await f.close(); }
 });

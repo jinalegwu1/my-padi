@@ -1,7 +1,7 @@
 import { createConversationAPI } from './conversation-api';
 import { API_URL } from '@/lib/config';
 import type { AppSession } from '@/lib/session';
-import type { CheckInPreferences, CheckInPreferencesPatch, MemoryCategory, MemoryItem, MemorySnapshot, PersonalityPreferencePatch, PersonalityPreferences, ResponseRating } from '@/types';
+import type { CheckInPreferences, CheckInPreferencesPatch, MemoryCategory, MemoryItem, MemorySnapshot, PersonalityPreferencePatch, PersonalityPreferences, ResponsePresentation, ResponseRating } from '@/types';
 
 export class APIError extends Error {
   constructor(
@@ -63,6 +63,9 @@ async function requestJSON<T>(
       if (options.signal?.aborted) throw error;
       throw new Error('The request timed out. Please try again.');
     }
+    if (error instanceof TypeError && /fetch|network/i.test(error.message)) {
+      throw new Error('PADI could not reach the server. Check your connection and try again.');
+    }
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -101,6 +104,17 @@ export async function isSessionRevoked(token: string): Promise<boolean> {
     if (error instanceof APIError && error.status === 401) return true;
     throw error;
   }
+}
+
+export async function fetchAccountEntitlement(token: string): Promise<ResponsePresentation> {
+  const value = await requestJSON<{ entitlement?: unknown }>('/v1/account/entitlement', undefined, {
+    token,
+    method: 'GET',
+  });
+  if (!value || (value.entitlement !== 'standard' && value.entitlement !== 'premium')) {
+    throw new Error('PADI returned an invalid account plan.');
+  }
+  return value.entitlement;
 }
 
 export function updateAccountPassword(

@@ -1,34 +1,78 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AppHeader } from '@/components/chat/app-header';
+import { BottomNav } from '@/components/chat/bottom-nav';
+import { ChatBackground } from '@/components/chat/chat-background';
+import { RadialGlow } from '@/components/chat/radial-glow';
+import { MemoryConsentDialog } from '@/components/memory/memory-consent-dialog';
 import { CountryPicker } from '@/components/onboarding/country-picker';
 import { LanguagePicker } from '@/components/onboarding/language-picker';
 import { PasswordSettings } from '@/components/settings/password-settings';
-import { MemoryConsentDialog } from '@/components/memory/memory-consent-dialog';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { SectionHeader, SettingRow, SettingsGroup, SwitchRow } from '@/components/ui/rows';
+import { SettingRow, SettingsGroup, SwitchRow } from '@/components/ui/rows';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Sheet } from '@/components/ui/sheet';
-import { fonts, radius, spacing, useColors, useType } from '@/constants/theme';
+import { fonts, spacing, useChatDesign, useColors, useType } from '@/constants/theme';
 import { findCountry } from '@/data/countries';
-import { languageLabel } from '@/data/languages';
-import { useMemory } from '@/hooks/use-memory';
+import { LANGUAGES, languageLabel } from '@/data/languages';
 import { useCheckInPreferences } from '@/hooks/use-check-in-preferences';
+import { useMemory } from '@/hooks/use-memory';
 import { usePersonalityPreferences } from '@/hooks/use-personality-preferences';
 import { usePreferences } from '@/hooks/use-preferences';
 import { useTranslation } from '@/hooks/use-translation';
-import { formatTimeLabel, timeSlots } from '@/lib/date';
+import {
+  normalizeEntitlement,
+  sessionEntitlement,
+  syncAccountEntitlement,
+} from '@/lib/account-entitlement';
 import { selectAccountCountry, syncAccountCountry } from '@/lib/account-country';
-import { readSession, subscribeSession } from '@/lib/session';
-import type { AppearanceMode, CheckInPreferences, CheckInPreferencesPatch, ResponsePresentation } from '@/types';
+import { formatTimeLabel, timeSlots } from '@/lib/date';
+import { readSession, subscribeSession, type AppSession } from '@/lib/session';
+import type {
+  AppearanceMode,
+  CheckInPreferences,
+  CheckInPreferencesPatch,
+  ResponsePresentation,
+} from '@/types';
 
 type CheckInTimeTarget = 'morning_time' | 'afternoon_time' | 'evening_time' | 'quiet_hours_start' | 'quiet_hours_end';
+type IconName = ComponentProps<typeof Ionicons>['name'];
 
-function checkInTimePatch(target: CheckInTimeTarget, time: string, preferences: CheckInPreferences): CheckInPreferencesPatch {
+const NAV_HEIGHT = 84;
+const COLUMN_WIDTH = 430;
+const FEATURED_LANGUAGE_CODES = ['en-NG', 'en-GB', 'en-US', 'pcm-NG'];
+const APPEARANCE_OPTIONS: { value: AppearanceMode; label: string }[] = [
+  { value: 'light', label: 'Light Mode' },
+  { value: 'dark', label: 'Dark Mode' },
+  { value: 'system', label: 'System default' },
+];
+const CHECK_IN_SLOTS = [
+  ['morning', 'morning_enabled', 'morning_time'],
+  ['afternoon', 'afternoon_enabled', 'afternoon_time'],
+  ['evening', 'evening_enabled', 'evening_time'],
+] as const;
+
+function checkInTimePatch(
+  target: CheckInTimeTarget,
+  time: string,
+  preferences: CheckInPreferences,
+): CheckInPreferencesPatch {
   switch (target) {
     case 'morning_time': return { morning_time: time };
     case 'afternoon_time': return { afternoon_time: time };
@@ -38,407 +82,932 @@ function checkInTimePatch(target: CheckInTimeTarget, time: string, preferences: 
   }
 }
 
+function CardSurface({
+  children,
+  style,
+  radius,
+}: {
+  children: ReactNode;
+  style?: StyleProp<ViewStyle>;
+  radius: number;
+}) {
+  const design = useChatDesign();
+  const surface = [
+    styles.surface,
+    { borderColor: design.card.border, borderRadius: radius },
+    style,
+  ];
+
+  if (design.card.gradient) {
+    return (
+      <LinearGradient
+        colors={design.card.gradient as unknown as readonly [string, string]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={surface}>
+        {children}
+      </LinearGradient>
+    );
+  }
+
+  return <View style={[surface, { backgroundColor: design.card.background }]}>{children}</View>;
+}
+
+function SettingsCardHeader({
+  icon,
+  title,
+  subtitle,
+  right,
+}: {
+  icon: IconName;
+  title: string;
+  subtitle: string;
+  right?: ReactNode;
+}) {
+  const design = useChatDesign();
+  const { preferences } = usePreferences();
+  const scale = preferences.textScale ?? 1;
+  const tileGradient = design.premium
+    ? design.membership.cardIconTileGradient
+    : design.card.iconTileGradient;
+  const tileBackground = design.premium
+    ? design.membership.cardIconTile
+    : design.card.iconTile;
+  const iconColor = design.premium ? design.membership.cardIcon : design.card.icon;
+
+  return (
+    <View style={styles.cardHeader}>
+      <View
+        style={[
+          styles.cardIconTile,
+          {
+            width: design.premium ? 30 : 28,
+            height: design.premium ? 30 : 28,
+            borderRadius: design.premium ? 9.6 : 9,
+            backgroundColor: tileBackground,
+            borderColor: design.premium ? design.card.border : 'transparent',
+            borderWidth: design.premium ? 1 : 0,
+          },
+        ]}>
+        {tileGradient ? (
+          <LinearGradient
+            colors={tileGradient as unknown as readonly [string, string]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : null}
+        <Ionicons name={icon} size={design.premium ? 16 : 15} color={iconColor} />
+      </View>
+      <View style={styles.cardHeaderText}>
+        <Text style={[styles.cardTitle, { color: design.card.title, fontSize: 12.7 * scale }]}>
+          {title}
+        </Text>
+        <Text style={[styles.cardSubtitle, { color: design.card.muted, fontSize: 9.7 * scale }]}>
+          {subtitle}
+        </Text>
+      </View>
+      {right}
+    </View>
+  );
+}
+
+function AppearanceSegmented({
+  value,
+  onChange,
+}: {
+  value: AppearanceMode;
+  onChange: (value: AppearanceMode) => void;
+}) {
+  const design = useChatDesign();
+  const { preferences } = usePreferences();
+  const scale = preferences.textScale ?? 1;
+  const dark = design.scheme === 'dark';
+  const trackBackground = design.premium
+    ? dark ? design.card.background : '#f8eedc'
+    : dark ? '#2c2321' : '#f5eddf';
+  const activeGradient = design.premium ? design.membership.cardIconTileGradient : null;
+  const activeText = design.premium ? design.membership.cardIcon : design.nav.activeText;
+  const activeBorder = design.premium ? design.card.border : design.nav.activePill;
+
+  return (
+    <View
+      accessibilityRole="radiogroup"
+      accessibilityLabel="Appearance"
+      style={[
+        styles.segmentTrack,
+        { backgroundColor: trackBackground, borderColor: design.card.border },
+      ]}>
+      {APPEARANCE_OPTIONS.map((option) => {
+        const selected = option.value === value;
+        return (
+          <Pressable
+            key={option.value}
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+            accessibilityLabel={option.label}
+            onPress={() => onChange(option.value)}
+            style={({ pressed }) => [
+              styles.segmentOption,
+              {
+                backgroundColor: selected ? design.nav.activePill : 'transparent',
+                borderColor: selected ? activeBorder : 'transparent',
+                opacity: pressed && !selected ? 0.7 : 1,
+              },
+            ]}>
+            {selected && activeGradient ? (
+              <LinearGradient
+                colors={activeGradient as unknown as readonly [string, string]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+            ) : null}
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.segmentLabel,
+                {
+                  color: selected ? activeText : design.card.muted,
+                  fontFamily: selected ? fonts.semibold : fonts.medium,
+                  fontSize: 9.2 * scale,
+                },
+              ]}>
+              {option.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function LanguagePill({
+  label,
+  selected,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const design = useChatDesign();
+  const { preferences } = usePreferences();
+  const scale = preferences.textScale ?? 1;
+  const dark = design.scheme === 'dark';
+  const unselectedBackground = design.premium
+    ? dark ? design.card.background : '#f8eedc'
+    : dark ? '#2c2321' : '#f5eddf';
+  const unselectedText = design.premium
+    ? dark ? '#eee2d3' : '#3b2d2d'
+    : dark ? '#ede2d7' : '#3d3131';
+  const selectedGradient = design.premium ? design.membership.cardIconTileGradient : null;
+  const selectedText = design.premium
+    ? design.membership.cardIcon
+    : design.nav.activeText;
+  const selectedBorder = design.premium ? design.card.border : design.nav.activePill;
+
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ selected }}
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.languagePill,
+        {
+          backgroundColor: selected ? design.nav.activePill : unselectedBackground,
+          borderColor: selected ? selectedBorder : design.card.border,
+          opacity: pressed ? 0.78 : 1,
+        },
+      ]}>
+      {selected && selectedGradient ? (
+        <LinearGradient
+          colors={selectedGradient as unknown as readonly [string, string]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.languagePillText,
+          {
+            color: selected ? selectedText : unselectedText,
+            fontFamily: selected ? fonts.semibold : fonts.medium,
+            fontSize: 8.9 * scale,
+          },
+        ]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function CardLinkRow({
+  title,
+  subtitle,
+  value,
+  accessibilityLabel,
+  onPress,
+}: {
+  title: string;
+  subtitle?: string;
+  value?: string;
+  accessibilityLabel: string;
+  onPress: () => void;
+}) {
+  const design = useChatDesign();
+  const { preferences } = usePreferences();
+  const scale = preferences.textScale ?? 1;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      onPress={onPress}
+      style={({ pressed }) => [styles.cardLinkRow, pressed && { opacity: 0.7 }]}>
+      <View style={styles.cardLinkText}>
+        <Text style={[styles.cardLinkTitle, { color: design.card.title, fontSize: 11.8 * scale }]}>
+          {title}
+        </Text>
+        {subtitle ? (
+          <Text style={[styles.cardLinkSubtitle, { color: design.card.muted, fontSize: 9.4 * scale }]}>
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
+      {value ? (
+        <Text
+          numberOfLines={1}
+          style={[styles.cardLinkValue, { color: design.card.muted, fontSize: 10.2 * scale }]}>
+          {value}
+        </Text>
+      ) : null}
+      <Ionicons name="chevron-forward" size={15} color={design.card.muted} />
+    </Pressable>
+  );
+}
+
+function NavCard({
+  icon,
+  title,
+  subtitle,
+  onPress,
+}: {
+  icon: IconName;
+  title: string;
+  subtitle: string;
+  onPress: () => void;
+}) {
+  const design = useChatDesign();
+  return (
+    <CardSurface radius={design.premium ? 20 : 18} style={styles.navCard}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${title}. ${subtitle}`}
+        onPress={onPress}
+        style={({ pressed }) => [styles.navCardRow, pressed && { opacity: 0.72 }]}>
+        <SettingsCardHeader icon={icon} title={title} subtitle={subtitle} />
+        <Ionicons name="chevron-forward" size={16} color={design.card.muted} />
+      </Pressable>
+    </CardSurface>
+  );
+}
+
 /**
- * Settings: device preferences stay local; memory, personality, and check-ins
- * are account-scoped and synchronized with the backend.
+ * Settings — approved cards and typography over real device preferences and
+ * signed-in account controls. Richer controls live in sheets so the main
+ * screen stays calm and aligned with the approved Figma frames.
  */
 export default function SettingsScreen() {
   const router = useRouter();
+  const design = useChatDesign();
   const colors = useColors();
   const type = useType();
+  const insets = useSafeAreaInsets();
   const { t } = useTranslation();
   const { preferences, update, reset } = usePreferences();
+  const scale = preferences.textScale ?? 1;
   const checkIns = useCheckInPreferences(preferences.languageCode);
   const personality = usePersonalityPreferences();
-  const { accountID, counts, enabled: memoryEnabled, status: memoryStatus, busy: memoryBusy, error: memoryError, reload, setEnabled } = useMemory();
-  const [memoryConsentOpen, setMemoryConsentOpen] = useState(false);
-  const [memoryConsentAccount, setMemoryConsentAccount] = useState<string | null>(null);
-  useEffect(() => { setMemoryConsentOpen(false); setMemoryConsentAccount(null); }, [accountID]);
-  useFocusEffect(useCallback(() => { void reload(); }, [reload]));
+  const {
+    accountID,
+    counts,
+    enabled: memoryEnabled,
+    status: memoryStatus,
+    busy: memoryBusy,
+    error: memoryError,
+    reload,
+    setEnabled,
+  } = useMemory();
 
+  const [session, setSession] = useState<AppSession | null>(null);
+  const [entitlement, setEntitlement] = useState<ResponsePresentation | null>(null);
   const [languageOpen, setLanguageOpen] = useState(false);
+  const [countryOpen, setCountryOpen] = useState(false);
   const [countryError, setCountryError] = useState('');
   const [accountCountry, setAccountCountry] = useState<string | null | undefined>(undefined);
-  useFocusEffect(useCallback(() => {
-    let generation = 0;
-    const load = async () => {
-      const current = ++generation;
-      setCountryError('');
-      setAccountCountry(undefined);
-      try {
-        const session = await readSession();
-        const code = session && await syncAccountCountry(session);
-        if (current === generation) setAccountCountry(code || null);
-      } catch (error) {
-        if (current === generation) setCountryError(error instanceof Error ? error.message : 'Your country could not sync.');
-      }
-    };
-    void load();
-    const unsubscribe = subscribeSession(load);
-    return () => { generation++; unsubscribe(); };
-  }, []));
-  const [countryOpen, setCountryOpen] = useState(false);
-  const [checkInTimeTarget, setCheckInTimeTarget] = useState<CheckInTimeTarget | null>(null);
+  const [presentationOpen, setPresentationOpen] = useState(false);
+  const [accessibilityOpen, setAccessibilityOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [expandedTimeTarget, setExpandedTimeTarget] = useState<CheckInTimeTarget | null>(null);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [membershipSheet, setMembershipSheet] = useState<'upgrade' | 'benefits' | null>(null);
+  const [memoryConsentOpen, setMemoryConsentOpen] = useState(false);
+  const [memoryConsentAccount, setMemoryConsentAccount] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
+
+  useEffect(() => {
+    setMemoryConsentOpen(false);
+    setMemoryConsentAccount(null);
+  }, [accountID]);
+
+  useFocusEffect(useCallback(() => { void reload(); }, [reload]));
+
+  useFocusEffect(
+    useCallback(() => {
+      let generation = 0;
+
+      const load = async () => {
+        const current = ++generation;
+        setCountryError('');
+        setAccountCountry(undefined);
+        try {
+          const activeSession = await readSession();
+          if (current !== generation) return;
+          setSession(activeSession);
+          setEntitlement(sessionEntitlement(activeSession));
+          if (!activeSession) {
+            setAccountCountry(null);
+            return;
+          }
+
+          try {
+            const code = await syncAccountCountry(activeSession);
+            if (current === generation) setAccountCountry(code || null);
+          } catch (error) {
+            if (current === generation) {
+              setCountryError(error instanceof Error ? error.message : 'Your country could not sync.');
+            }
+          }
+
+          try {
+            const synced = await syncAccountEntitlement(activeSession);
+            if (current === generation) setEntitlement(synced);
+          } catch {
+            if (current === generation) setEntitlement(sessionEntitlement(activeSession));
+          }
+        } catch (error) {
+          if (current === generation) {
+            setSession(null);
+            setEntitlement(null);
+            setCountryError(error instanceof Error ? error.message : 'Your account could not be loaded.');
+          }
+        }
+      };
+
+      void load();
+      const unsubscribe = subscribeSession(() => {
+        void readSession()
+          .then((activeSession) => {
+            if (generation === 0) return;
+            setSession(activeSession);
+            setEntitlement(sessionEntitlement(activeSession));
+          })
+          .catch(() => {
+            setSession(null);
+            setEntitlement(null);
+          });
+      });
+      return () => {
+        generation = 0;
+        unsubscribe();
+      };
+    }, []),
+  );
 
   const countryCode = accountCountry ?? (preferences.countryOwner ? null : preferences.countryCode);
   const country = findCountry(countryCode);
-  const appearanceOptions: { value: AppearanceMode; label: string }[] = [
-    { value: 'system', label: t('settings.appearance.system') },
-    { value: 'light', label: t('settings.appearance.light') },
-    { value: 'dark', label: t('settings.appearance.dark') },
-  ];
+  const membership = entitlement ? normalizeEntitlement(entitlement) : 'standard';
+  const premiumMember = membership === 'premium';
+  const otherLanguageSelected = !FEATURED_LANGUAGE_CODES.includes(preferences.languageCode);
+  const navSpace = NAV_HEIGHT + insets.bottom;
+
   const responseStyleOptions: { value: ResponsePresentation; label: string }[] = [
     { value: 'standard', label: t('settings.responseStyle.standard') },
     { value: 'premium', label: t('settings.responseStyle.premium') },
   ];
 
-  return (
-    <SafeAreaView
-      style={[styles.root, { backgroundColor: colors.background }]}
-      edges={['top', 'left', 'right']}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled">
-        <View style={styles.header}>
-          <Text style={[styles.title, { color: colors.text, fontSize: type.title }]}>
-            {t('settings.title')}
-          </Text>
-          <Text style={[styles.subtitle, { color: colors.muted, fontSize: type.caption }]}>
-            {preferences.displayName
-              ? `PADI calls you ${preferences.displayName}.`
-              : t('settings.storage')}
-          </Text>
-        </View>
-
-        {/* Language and region */}
-        <SectionHeader title={t('settings.language')} subtitle={t('settings.language.hint')} />
-        <SettingsGroup>
-          <SettingRow
-            icon="language-outline"
-            title={t('settings.language')}
-            value={languageLabel(preferences.languageCode)}
-            onPress={() => setLanguageOpen(true)}
-          />
-          <SettingRow
-            icon="globe-outline"
-            title="Country"
-            value={country ? `${country.flag} ${country.name}` : 'Not set'}
-            onPress={() => setCountryOpen(true)}
-          />
-
-{/* About */}
-<SectionHeader title={t('settings.about')} />
-<SettingsGroup>
-  <SettingRow
-    icon="home-outline"
-    title="Visit PADI welcome page"
-    subtitle="Return to the welcome page whenever you want."
-    onPress={() => router.push('/onboarding/welcome')}
-  />
-</SettingsGroup>
-
-<View
-  style={[styles.aboutCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-  <Text
-    style={[
-      styles.aboutText,
-      { color: colors.textSecondary, fontSize: type.bodySmall, lineHeight: type.lineHeight(type.bodySmall) },
-    ]}>
-    {t('settings.about.body')}
-  </Text>
-  <Text style={[styles.aboutVersion, { color: colors.muted, fontSize: type.micro }]}>
-    My PADI · version 1.0.0
-  </Text>
-</View>
-
-        </SettingsGroup>
-
-        <PasswordSettings />
-
-        <SectionHeader
-          title="Weather and local context"
-          subtitle="PADI uses your location while open for local greetings and weather."
-        />
-        <SettingsGroup>
-          <SettingRow
-            icon="partly-sunny-outline"
-            title="Check local weather"
-            subtitle="View current conditions for your area."
-            onPress={() => router.push('/weather')}
-          />
-        </SettingsGroup>
-
-        <SectionHeader
-          title="Device actions"
-          subtitle="Let PADI prepare actions that always open with your confirmation."
-        />
-        <SettingsGroup>
-          <SettingRow
-            icon="phone-portrait-outline"
-            title="Manage device permissions"
-            subtitle={preferences.deviceActionsEnabled
-              ? 'Device actions are enabled with category controls.'
-              : 'Device actions are off.'}
-            value={preferences.deviceActionsEnabled ? 'Enabled' : 'Off'}
-            onPress={() => router.push('/device-actions')}
-            accent
-          />
-        </SettingsGroup>
-
-        <SectionHeader
-          title={t('settings.personality')}
-          subtitle={t('settings.personality.hint')}
-        />
-        <SettingsGroup>
-          {personality.status === 'ready' && personality.preferences ? (
-            <>
-              <View style={styles.personalityControl}>
-                <Text style={[styles.personalityLabel, { color: colors.text, fontSize: type.body }]}>
-                  {t('settings.personality.humour')}
-                </Text>
-                <SegmentedControl
-                  accessibilityLabel={t('settings.personality.humour')}
-                  value={personality.preferences.humour}
-                  options={[
-                    { value: 'off', label: t('settings.personality.humour.off') },
-                    { value: 'subtle', label: t('settings.personality.humour.subtle') },
-                    { value: 'occasional', label: t('settings.personality.humour.occasional') },
-                    { value: 'frequent', label: t('settings.personality.humour.frequent') },
-                  ]}
-                  disabled={personality.saving}
-                  onChange={(humour) => { void personality.update({ humour }); }}
-                />
-              </View>
-              <View style={styles.personalityControl}>
-                <Text style={[styles.personalityLabel, { color: colors.text, fontSize: type.body }]}>
-                  {t('settings.personality.tone')}
-                </Text>
-                <SegmentedControl
-                  accessibilityLabel={t('settings.personality.tone')}
-                  value={personality.preferences.tone}
-                  options={[
-                    { value: 'adaptive', label: t('settings.personality.tone.adaptive') },
-                    { value: 'playful', label: t('settings.personality.tone.playful') },
-                    { value: 'gentle', label: t('settings.personality.tone.gentle') },
-                    { value: 'direct', label: t('settings.personality.tone.direct') },
-                    { value: 'serious', label: t('settings.personality.tone.serious') },
-                  ]}
-                  disabled={personality.saving}
-                  onChange={(tone) => { void personality.update({ tone }); }}
-                />
-              </View>
-              <SwitchRow
-                icon="sparkles-outline"
-                title={t('settings.personality.learn')}
-                subtitle={t('settings.personality.learn.hint')}
-                value={personality.preferences.learn_from_feedback}
-                disabled={personality.saving}
-                onValueChange={(learn_from_feedback) => { void personality.update({ learn_from_feedback }); }}
-              />
-            </>
-          ) : personality.status === 'loading' ? (
-            <Text style={[styles.personalityMessage, { color: colors.muted, fontSize: type.caption }]}>
-              {t('common.loading')}
-            </Text>
-          ) : (
-            <Text
-              accessibilityRole={personality.status === 'error' ? 'alert' : undefined}
-              style={[styles.personalityMessage, { color: personality.status === 'error' ? colors.danger : colors.muted, fontSize: type.caption }]}>
-              {personality.error ?? 'Sign in to manage your conversation style.'}
-            </Text>
-          )}
-          {personality.error && personality.status === 'ready' ? (
-            <Text accessibilityRole="alert" style={[styles.personalityMessage, { color: colors.danger, fontSize: type.caption }]}>
-              {personality.error}
-            </Text>
-          ) : null}
-        </SettingsGroup>
-
-        {/* Appearance */}
-        <SectionHeader title={t('settings.appearance')} />
-        <View
-          style={[
-            styles.appearanceCard,
-            { backgroundColor: colors.card, borderColor: colors.border },
-          ]}>
-          <SegmentedControl
-            options={appearanceOptions}
-            value={preferences.appearance}
-            onChange={(value) => update({ appearance: value })}
-            accessibilityLabel={t('settings.appearance')}
-          />
-          <View style={styles.swatches}>
-            {(['light', 'dark'] as const).map((scheme) => (
-              <View key={scheme} style={styles.swatchItem}>
-                <View
+  const renderInlineTimeGrid = (target: CheckInTimeTarget) => {
+    const selectedTime = checkIns.preferences?.[target];
+    const activeGradient = design.premium ? design.membership.cardIconTileGradient : null;
+    const activeText = design.premium ? design.membership.cardIcon : design.nav.activeText;
+    return (
+      <View
+        style={[
+          styles.timePanel,
+          {
+            backgroundColor: design.scheme === 'dark' ? design.card.background : '#f5eddf',
+            borderColor: design.card.border,
+          },
+        ]}>
+        <Text style={[styles.timePanelTitle, { color: design.card.title, fontSize: 10.4 * scale }]}>
+          Choose a time
+        </Text>
+        <View style={styles.timeGrid}>
+          {timeSlots().map((slot) => {
+            const selected = slot === selectedTime;
+            return (
+              <Pressable
+                key={slot}
+                accessibilityRole="radio"
+                accessibilityState={{ selected }}
+                accessibilityLabel={formatTimeLabel(slot)}
+                disabled={checkIns.saving}
+                onPress={() => {
+                  if (checkIns.preferences) {
+                    void checkIns.update(checkInTimePatch(target, slot, checkIns.preferences));
+                  }
+                  setExpandedTimeTarget(null);
+                }}
+                style={({ pressed }) => [
+                  styles.timeChip,
+                  {
+                    backgroundColor: selected ? design.nav.activePill : design.card.background,
+                    borderColor: selected ? (design.premium ? design.card.border : design.nav.activePill) : design.card.border,
+                    opacity: checkIns.saving ? 0.55 : pressed ? 0.8 : 1,
+                  },
+                ]}>
+                {selected && activeGradient ? (
+                  <LinearGradient
+                    colors={activeGradient as unknown as readonly [string, string]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                ) : null}
+                <Text
                   style={[
-                    styles.swatch,
+                    styles.timeChipText,
                     {
-                      backgroundColor: scheme === 'light' ? '#FAF9F4' : '#14251F',
-                      borderColor: colors.border,
+                      color: selected ? activeText : design.card.title,
+                      fontSize: 10.1 * scale,
                     },
                   ]}>
-                  <View
-                    style={[
-                      styles.swatchBubble,
-                      { backgroundColor: scheme === 'light' ? '#245943' : '#B2D8B7' },
-                    ]}
-                  />
-                  <View
-                    style={[
-                      styles.swatchBubble,
-                      styles.swatchBubbleAlt,
-                      { backgroundColor: scheme === 'light' ? '#D6DDD2' : '#3D5449' },
-                    ]}
-                  />
-                </View>
-                <Text style={[styles.swatchLabel, { color: colors.muted, fontSize: type.micro }]}>
-                  {scheme === 'light' ? t('settings.appearance.light') : t('settings.appearance.dark')}
+                  {formatTimeLabel(slot)}
                 </Text>
-              </View>
-            ))}
-          </View>
-          <View style={[styles.presentationBlock, { borderTopColor: colors.border }]}>
-            <Text style={[styles.presentationTitle, { color: colors.text, fontSize: type.bodySmall }]}>
-              {t('settings.responseStyle')}
-            </Text>
-            <Text
-              style={[
-                styles.presentationHint,
-                {
-                  color: colors.muted,
-                  fontSize: type.caption,
-                  lineHeight: type.lineHeightRelaxed(type.caption),
-                },
-              ]}>
-              {t('settings.responseStyle.hint')}
-            </Text>
-            <SegmentedControl
-              options={responseStyleOptions}
-              value={preferences.responsePresentation}
-              onChange={(value) => update({ responsePresentation: value })}
-              accessibilityLabel={t('settings.responseStyle')}
-            />
-          </View>
+              </Pressable>
+            );
+          })}
         </View>
+      </View>
+    );
+  };
 
-        {/* Memory */}
-        <SectionHeader title={t('settings.memory')} subtitle={t('settings.memory.hint')} />
-        <SettingsGroup>
-          <SwitchRow
-            icon="sparkles-outline"
-            title="Let PADI remember with permission"
-            subtitle={memoryStatus === 'unauthorized' ? 'Sign in to manage your account memory.' : 'Only explicitly approved facts are stored in your account.'}
-            value={memoryEnabled}
-            disabled={memoryBusy || memoryStatus !== 'ready'}
-            onValueChange={(value) => { if (value) { setMemoryConsentAccount(accountID); setMemoryConsentOpen(true); } else void setEnabled(false); }}
-            accent
+  return (
+    <View testID="settings-screen" style={[styles.root, { backgroundColor: design.background }]}>
+      <ChatBackground />
+      <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+        <View style={[styles.column, { maxWidth: COLUMN_WIDTH }]}>
+          <AppHeader
+            title="Settings"
+            subtitle={design.premium ? 'Tailored to your world' : 'Make PADI feel like home'}
+            rightAction="star"
           />
-          <SettingRow
-            icon="albums-outline"
-            title="Review remembered information"
-            subtitle={`${counts.active} in use · ${counts.paused} paused`}
-            onPress={() => router.push('/memory')}
-          />
-        </SettingsGroup>
 
-        {/* Notifications and check-in */}
-        {memoryError ? <Text accessibilityRole="alert" style={{ color: colors.danger }}>{memoryError}</Text> : null}
-        <SectionHeader title={t('settings.notifications')} subtitle={t('settings.notifications.hint')} />
-        <SettingsGroup>
-          {checkIns.status === 'ready' && checkIns.preferences ? (
-            <>
-              {([
-                ['morning', 'morning_enabled', 'morning_time'],
-                ['afternoon', 'afternoon_enabled', 'afternoon_time'],
-                ['evening', 'evening_enabled', 'evening_time'],
-              ] as const).map(([slot, enabledKey, timeKey]) => (
-                <View key={slot}>
-                  <SwitchRow
-                    icon={slot === 'morning' ? 'sunny-outline' : slot === 'afternoon' ? 'partly-sunny-outline' : 'moon-outline'}
-                    title={t(`settings.checkIn.${slot}`)}
-                    value={checkIns.preferences![enabledKey]}
-                    disabled={checkIns.saving}
-                    onValueChange={(value) => { void checkIns.update({ [enabledKey]: value }); }}
-                  />
-                  <SettingRow
-                    icon="time-outline"
-                    title={t(`settings.checkIn.${slot}`)}
-                    subtitle={t('settings.checkIn.time')}
-                    value={formatTimeLabel(checkIns.preferences![timeKey])}
-                    disabled={checkIns.saving}
-                    onPress={() => setCheckInTimeTarget(timeKey)}
-                  />
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={[styles.content, { paddingBottom: navSpace + 26 }]}>
+            {/* Membership banner */}
+            <LinearGradient
+              colors={design.membership.bannerGradient as unknown as readonly [string, string, string]}
+              locations={[0, 0.55, 1]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={[
+                styles.membershipBanner,
+                premiumMember && styles.premiumMembershipBanner,
+                { borderColor: design.membership.bannerBorder },
+              ]}>
+              <RadialGlow
+                color={design.membership.bannerHalo}
+                opacity={0.24}
+                size={168}
+                style={{ right: -48, top: -48 }}
+              />
+              {premiumMember ? (
+                <>
+                  <View style={styles.membershipBannerRow}>
+                    <View
+                      style={[
+                        styles.membershipBannerIcon,
+                        {
+                          backgroundColor: design.membership.bannerButtonBackground,
+                          borderColor: design.membership.bannerBorder,
+                        },
+                      ]}>
+                      <MaterialCommunityIcons
+                        name="crown-outline"
+                        size={21}
+                        color={design.membership.bannerButtonText}
+                      />
+                    </View>
+                    <View style={styles.membershipBannerText}>
+                      <View style={styles.membershipTitleRow}>
+                        <Text
+                          style={[
+                            styles.membershipBannerTitle,
+                            {
+                              color: design.membership.bannerTitle,
+                              fontFamily: fonts.heading,
+                              fontSize: 14.5 * scale,
+                            },
+                          ]}>
+                          PADI Premium
+                        </Text>
+                        <View
+                          style={[
+                            styles.activeBadge,
+                            { backgroundColor: design.membership.bannerGold },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.activeBadgeText,
+                              {
+                                color: design.membership.bannerButtonText,
+                                fontSize: 8.1 * scale,
+                              },
+                            ]}>
+                            ACTIVE
+                          </Text>
+                        </View>
+                      </View>
+                      <Text
+                        style={[
+                          styles.membershipBannerDetails,
+                          { color: design.membership.bannerDetails, fontSize: 9.6 * scale },
+                        ]}>
+                        Active on this account · Refined replies
+                      </Text>
+                      <Text
+                        style={[
+                          styles.membershipBannerDescription,
+                          { color: design.membership.bannerTitle, fontSize: 9.1 * scale },
+                        ]}>
+                        Private by design
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.membershipBannerActions}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Open your profile"
+                      onPress={() => router.push('/(tabs)/profile' as never)}
+                      style={({ pressed }) => [
+                        styles.bannerAction,
+                        {
+                          backgroundColor: design.membership.bannerButtonBackground,
+                          opacity: pressed ? 0.78 : 1,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.bannerActionText,
+                          {
+                            color: design.membership.bannerButtonText,
+                            fontSize: 9.1 * scale,
+                          },
+                        ]}>
+                        Account
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="View PADI Premium benefits"
+                      onPress={() => setMembershipSheet('benefits')}
+                      style={({ pressed }) => [
+                        styles.bannerAction,
+                        {
+                          backgroundColor: design.membership.bannerButtonBackground,
+                          opacity: pressed ? 0.78 : 1,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.bannerActionText,
+                          {
+                            color: design.membership.bannerButtonText,
+                            fontSize: 9.1 * scale,
+                          },
+                        ]}>
+                        Benefits
+                      </Text>
+                    </Pressable>
+                  </View>
+                </>
+              ) : (
+                <View style={styles.membershipBannerRow}>
+                  <View
+                    style={[
+                      styles.membershipBannerIcon,
+                      {
+                        backgroundColor: design.membership.bannerButtonBackground,
+                        borderColor: design.membership.bannerBorder,
+                      },
+                    ]}>
+                    <MaterialCommunityIcons
+                      name="crown-outline"
+                      size={20}
+                      color={design.membership.bannerButtonText}
+                    />
+                  </View>
+                  <View style={styles.membershipBannerText}>
+                    <Text
+                      style={[
+                        styles.membershipBannerTitle,
+                        {
+                          color: design.membership.bannerTitle,
+                          fontFamily: fonts.semibold,
+                          fontSize: 13.6 * scale,
+                        },
+                      ]}>
+                      PADI Premium
+                    </Text>
+                    <Text
+                      style={[
+                        styles.membershipBannerDetails,
+                        {
+                          color: design.membership.bannerDetails,
+                          fontSize: 9.4 * scale,
+                          lineHeight: 13.5 * scale,
+                        },
+                      ]}>
+                      Standard plan · Explore refined replies
+                    </Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Explore PADI Premium"
+                    onPress={() => setMembershipSheet('upgrade')}
+                    style={({ pressed }) => [
+                      styles.exploreButton,
+                      {
+                        backgroundColor: design.membership.bannerButtonBackground,
+                        opacity: pressed ? 0.78 : 1,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.bannerActionText,
+                        {
+                          color: design.membership.bannerButtonText,
+                          fontSize: 10.1 * scale,
+                        },
+                      ]}>
+                      Explore
+                    </Text>
+                  </Pressable>
                 </View>
-              ))}
-              <SwitchRow
-                icon="moon-outline"
-                title={t('settings.checkIn.quietHours')}
-                subtitle={t('settings.checkIn.quietHours.hint')}
-                value={checkIns.preferences.quiet_hours_enabled}
-                disabled={checkIns.saving}
-                onValueChange={(quiet_hours_enabled) => {
-                  void checkIns.update({
-                    quiet_hours_enabled,
-                    quiet_hours_start: checkIns.preferences!.quiet_hours_start,
-                    quiet_hours_end: checkIns.preferences!.quiet_hours_end,
-                  });
+              )}
+            </LinearGradient>
+
+            {/* Appearance */}
+            <CardSurface radius={design.premium ? 20 : 18} style={styles.settingsCard}>
+              <SettingsCardHeader
+                icon="sunny-outline"
+                title="Appearance"
+                subtitle="Light, dark or follow your device"
+              />
+              <AppearanceSegmented
+                value={preferences.appearance}
+                onChange={(value) => update({ appearance: value })}
+              />
+              <View style={[styles.divider, { backgroundColor: design.card.border }]} />
+              <CardLinkRow
+                title={t('settings.responseStyle')}
+                value={preferences.responsePresentation === 'premium'
+                  ? t('settings.responseStyle.premium')
+                  : t('settings.responseStyle.standard')}
+                accessibilityLabel={`${t('settings.responseStyle')}. ${preferences.responsePresentation === 'premium' ? t('settings.responseStyle.premium') : t('settings.responseStyle.standard')}`}
+                onPress={() => setPresentationOpen(true)}
+              />
+              <View style={[styles.divider, { backgroundColor: design.card.border }]} />
+              <CardLinkRow
+                title={t('settings.accessibility')}
+                value={`Text size ${Math.round(preferences.textScale * 100)}%`}
+                accessibilityLabel={`${t('settings.accessibility')}. Text size ${Math.round(preferences.textScale * 100)} percent`}
+                onPress={() => setAccessibilityOpen(true)}
+              />
+            </CardSurface>
+
+            {/* Language and country */}
+            <CardSurface radius={design.premium ? 20 : 18} style={styles.settingsCard}>
+              <SettingsCardHeader
+                icon="language-outline"
+                title="Language"
+                subtitle="Choose how PADI speaks with you"
+              />
+              <View style={styles.languagePills}>
+                {FEATURED_LANGUAGE_CODES.map((code) => {
+                  const language = LANGUAGES.find((item) => item.code === code);
+                  if (!language) return null;
+                  return (
+                    <LanguagePill
+                      key={code}
+                      label={language.label}
+                      selected={preferences.languageCode === code}
+                      onPress={() => update({ languageCode: code })}
+                    />
+                  );
+                })}
+                <LanguagePill
+                  label="Other languages"
+                  selected={otherLanguageSelected}
+                  onPress={() => setLanguageOpen(true)}
+                />
+              </View>
+              {otherLanguageSelected ? (
+                <Text style={[styles.currentLanguage, { color: design.card.muted, fontSize: 9.4 * scale }]}>
+                  Current: {languageLabel(preferences.languageCode)}
+                </Text>
+              ) : null}
+              <View style={[styles.divider, { backgroundColor: design.card.border }]} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Country. ${country ? country.name : 'Not set'}`}
+                onPress={() => setCountryOpen(true)}
+                style={({ pressed }) => [styles.countryRow, pressed && { opacity: 0.7 }]}>
+                <Ionicons
+                  name="location-outline"
+                  size={16}
+                  color={design.premium ? design.membership.cardIcon : design.card.icon}
+                />
+                <View style={styles.countryText}>
+                  <Text style={[styles.countryTitle, { color: design.card.title, fontSize: 11.8 * scale }]}>
+                    Country
+                  </Text>
+                  <Text style={[styles.countrySubtitle, { color: design.card.muted, fontSize: 9.4 * scale }]}>
+                    Used for time, dates and local context.
+                  </Text>
+                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.countryValue, { color: design.card.muted, fontSize: 10.2 * scale }]}>
+                  {country ? `${country.flag} ${country.name}` : 'Not set'}
+                </Text>
+                <Ionicons name="chevron-forward" size={15} color={design.card.muted} />
+              </Pressable>
+              {countryError ? (
+                <Text
+                  accessibilityRole="alert"
+                  style={[styles.inlineError, { color: design.error.text, fontSize: 10 * scale }]}>
+                  {countryError}
+                </Text>
+              ) : null}
+            </CardSurface>
+
+            {/* Notifications */}
+            <CardSurface radius={design.premium ? 20 : 18} style={styles.settingsCard}>
+              <View style={styles.switchHeaderRow}>
+                <SettingsCardHeader
+                  icon="notifications-outline"
+                  title="Notifications"
+                  subtitle="Preferences & reminders · Quiet hours"
+                />
+                <Switch
+                  accessibilityLabel="Notifications"
+                  value={preferences.notificationsEnabled}
+                  onValueChange={(value) => update({ notificationsEnabled: value })}
+                  trackColor={{ false: design.card.border, true: design.nav.activePill }}
+                  thumbColor={design.premium ? design.membership.cardIcon : '#fff9ee'}
+                />
+              </View>
+              <View style={[styles.divider, { backgroundColor: design.card.border }]} />
+              <CardLinkRow
+                title={t('settings.checkIn')}
+                subtitle={t('settings.checkIn.hint')}
+                value={checkIns.status === 'error' ? 'Check settings' : undefined}
+                accessibilityLabel="Manage PADI check-ins"
+                onPress={() => {
+                  setExpandedTimeTarget(null);
+                  setNotificationsOpen(true);
                 }}
               />
-              {checkIns.preferences.quiet_hours_enabled ? (
-                <>
-                  <SettingRow
-                    icon="time-outline"
-                    title={t('settings.checkIn.quietHours.start')}
-                    value={formatTimeLabel(checkIns.preferences.quiet_hours_start)}
-                    disabled={checkIns.saving}
-                    onPress={() => setCheckInTimeTarget('quiet_hours_start')}
-                  />
-                  <SettingRow
-                    icon="time-outline"
-                    title={t('settings.checkIn.quietHours.end')}
-                    value={formatTimeLabel(checkIns.preferences.quiet_hours_end)}
-                    disabled={checkIns.saving}
-                    onPress={() => setCheckInTimeTarget('quiet_hours_end')}
-                  />
-                </>
+              {checkIns.status === 'error' ? (
+                <Text
+                  accessibilityRole="alert"
+                  style={[styles.inlineError, { color: design.error.text, fontSize: 10 * scale }]}>
+                  {checkIns.error ?? 'Check-in preferences could not load.'}
+                </Text>
               ) : null}
-              <Text style={[styles.personalityMessage, { color: colors.muted, fontSize: type.caption }]}>
-                {t('settings.checkIn.localTime')}: {checkIns.preferences.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time'}
-              </Text>
-            </>
-          ) : checkIns.status === 'loading' ? (
-            <Text style={[styles.personalityMessage, { color: colors.muted, fontSize: type.caption }]}>
-              {t('common.loading')}
+            </CardSurface>
+
+            {/* Privacy & Security */}
+            <NavCard
+              icon="shield-checkmark-outline"
+              title="Privacy & Security"
+              subtitle="Account security · Privacy controls · Memory preferences & management"
+              onPress={() => setPrivacyOpen(true)}
+            />
+
+            {/* About PADI */}
+            <NavCard
+              icon="help-circle-outline"
+              title="About PADI"
+              subtitle="App information · Terms & Privacy Policy · Help & Support"
+              onPress={() => setAboutOpen(true)}
+            />
+
+            <Text style={[styles.footer, { color: design.card.muted, fontSize: 9 * scale }]}>
+              PADI v1.0 · Built with care in Nigeria
             </Text>
-          ) : (
-            <Text
-              accessibilityRole="alert"
-              style={[styles.personalityMessage, { color: checkIns.status === 'error' ? colors.danger : colors.muted, fontSize: type.caption }]}>
-              {checkIns.error ?? t('settings.checkIn.signIn')}
+          </ScrollView>
+        </View>
+      </SafeAreaView>
+      <BottomNav />
+
+      {/* Language sheet */}
+      <Sheet
+        visible={languageOpen}
+        title={t('settings.language')}
+        subtitle={t('settings.language.hint')}
+        onClose={() => setLanguageOpen(false)}
+        scroll={false}>
+        <View style={styles.pickerSheet}>
+          <LanguagePicker
+            selectedCode={preferences.languageCode}
+            onSelect={(language) => {
+              update({ languageCode: language.code });
+              setLanguageOpen(false);
+            }}
+            featuredLabel={t('onboarding.language.featured')}
+            othersLabel={t('onboarding.language.others')}
+          />
+        </View>
+      </Sheet>
+
+      {/* Country sheet */}
+      <Sheet
+        visible={countryOpen}
+        title="Country"
+        subtitle="Used for time, dates and local context."
+        onClose={() => setCountryOpen(false)}
+        scroll={false}>
+        <View style={styles.pickerSheet}>
+          {!!countryError && (
+            <Text accessibilityRole="alert" style={{ color: colors.danger }}>
+              {countryError}
             </Text>
           )}
-          {checkIns.error && checkIns.status === 'ready' ? (
-            <Text accessibilityRole="alert" style={[styles.personalityMessage, { color: colors.danger, fontSize: type.caption }]}>
-              {checkIns.error}
-            </Text>
-          ) : null}
-          {checkIns.quietHoursWarning ? (
-            <Text accessibilityRole="alert" style={[styles.personalityMessage, { color: colors.muted, fontSize: type.caption }]}>
-              {checkIns.quietHoursWarning}
-            </Text>
-          ) : null}
-          {checkIns.deliveryWarning ? (
-            <Text accessibilityRole="alert" style={[styles.personalityMessage, { color: colors.warning, fontSize: type.caption }]}>
-              {checkIns.deliveryWarning}
-            </Text>
-          ) : null}
-        </SettingsGroup>
+          <CountryPicker
+            selectedCode={countryCode}
+            onSelect={async (selected) => {
+              setCountryError('');
+              try {
+                const saved = await selectAccountCountry(selected.code);
+                setAccountCountry(saved ?? null);
+                setCountryOpen(false);
+              } catch (error) {
+                setCountryError(error instanceof Error ? error.message : 'Your country could not sync.');
+              }
+            }}
+            searchPlaceholder={t('onboarding.country.search')}
+          />
+        </View>
+      </Sheet>
 
-        {/* Accessibility */}
-        <SectionHeader title={t('settings.accessibility')} />
+      {/* PADI response style sheet */}
+      <Sheet
+        visible={presentationOpen}
+        title={t('settings.responseStyle')}
+        subtitle={t('settings.responseStyle.hint')}
+        onClose={() => setPresentationOpen(false)}
+        scroll={false}>
+        <View style={styles.sheetStack}>
+          <SegmentedControl
+            options={responseStyleOptions}
+            value={preferences.responsePresentation}
+            onChange={(value) => update({ responsePresentation: value })}
+            accessibilityLabel={t('settings.responseStyle')}
+          />
+          <Text style={[styles.sheetHint, { color: colors.muted, fontSize: type.caption }]}>
+            {preferences.responsePresentation === 'premium'
+              ? 'Premium uses refined response cards and burgundy-and-gold accents. Short everyday replies stay conversational.'
+              : 'Standard keeps replies in a clean, warm bubble without response cards.'}
+          </Text>
+        </View>
+      </Sheet>
+
+      {/* Accessibility sheet */}
+      <Sheet
+        visible={accessibilityOpen}
+        title={t('settings.accessibility')}
+        subtitle="Text size, contrast and motion"
+        onClose={() => setAccessibilityOpen(false)}>
         <SettingsGroup>
           <View style={styles.textSizeRow}>
             <View style={styles.textSizeHeader}>
@@ -503,122 +1072,334 @@ export default function SettingsScreen() {
             onValueChange={(value) => update({ reduceMotion: value })}
           />
         </SettingsGroup>
+      </Sheet>
 
-        {/* About */}
-        <SectionHeader title={t('settings.about')} />
-        <View
-          style={[styles.aboutCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      {/* Check-ins and quiet hours sheet */}
+      <Sheet
+        visible={notificationsOpen}
+        title={t('settings.notifications')}
+        subtitle="Choose when PADI may send a gentle local check-in."
+        onClose={() => {
+          setExpandedTimeTarget(null);
+          setNotificationsOpen(false);
+        }}>
+        {checkIns.status === 'ready' && checkIns.preferences ? (
+          <>
+            {CHECK_IN_SLOTS.map(([slot, enabledKey, timeKey]) => (
+              <SettingsGroup key={slot}>
+                <SwitchRow
+                  icon={slot === 'morning' ? 'sunny-outline' : slot === 'afternoon' ? 'partly-sunny-outline' : 'moon-outline'}
+                  title={t(`settings.checkIn.${slot}`)}
+                  value={checkIns.preferences![enabledKey]}
+                  disabled={checkIns.saving}
+                  onValueChange={(value) => { void checkIns.update({ [enabledKey]: value }); }}
+                />
+                <SettingRow
+                  icon="time-outline"
+                  title={t('settings.checkIn.time')}
+                  subtitle={t(`settings.checkIn.${slot}`)}
+                  value={formatTimeLabel(checkIns.preferences![timeKey])}
+                  disabled={checkIns.saving}
+                  onPress={() => setExpandedTimeTarget((current) => current === timeKey ? null : timeKey)}
+                />
+                {expandedTimeTarget === timeKey ? renderInlineTimeGrid(timeKey) : null}
+              </SettingsGroup>
+            ))}
+
+            <SettingsGroup>
+              <SwitchRow
+                icon="moon-outline"
+                title={t('settings.checkIn.quietHours')}
+                subtitle={t('settings.checkIn.quietHours.hint')}
+                value={checkIns.preferences.quiet_hours_enabled}
+                disabled={checkIns.saving}
+                onValueChange={(quiet_hours_enabled) => {
+                  void checkIns.update({
+                    quiet_hours_enabled,
+                    quiet_hours_start: checkIns.preferences!.quiet_hours_start,
+                    quiet_hours_end: checkIns.preferences!.quiet_hours_end,
+                  });
+                }}
+              />
+              {checkIns.preferences.quiet_hours_enabled ? (
+                <>
+                  <SettingRow
+                    icon="time-outline"
+                    title={t('settings.checkIn.quietHours.start')}
+                    value={formatTimeLabel(checkIns.preferences.quiet_hours_start)}
+                    disabled={checkIns.saving}
+                    onPress={() => setExpandedTimeTarget((current) => current === 'quiet_hours_start' ? null : 'quiet_hours_start')}
+                  />
+                  {expandedTimeTarget === 'quiet_hours_start' ? renderInlineTimeGrid('quiet_hours_start') : null}
+                  <SettingRow
+                    icon="time-outline"
+                    title={t('settings.checkIn.quietHours.end')}
+                    value={formatTimeLabel(checkIns.preferences.quiet_hours_end)}
+                    disabled={checkIns.saving}
+                    onPress={() => setExpandedTimeTarget((current) => current === 'quiet_hours_end' ? null : 'quiet_hours_end')}
+                  />
+                  {expandedTimeTarget === 'quiet_hours_end' ? renderInlineTimeGrid('quiet_hours_end') : null}
+                </>
+              ) : null}
+              <Text style={[styles.sheetMeta, { color: colors.muted, fontSize: type.caption }]}>
+                {t('settings.checkIn.localTime')}: {checkIns.preferences.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time'}
+              </Text>
+            </SettingsGroup>
+
+            {checkIns.error ? (
+              <Text accessibilityRole="alert" style={[styles.sheetAlert, { color: colors.danger, fontSize: type.caption }]}>
+                {checkIns.error}
+              </Text>
+            ) : null}
+            {checkIns.quietHoursWarning ? (
+              <Text accessibilityRole="alert" style={[styles.sheetAlert, { color: colors.muted, fontSize: type.caption }]}>
+                {checkIns.quietHoursWarning}
+              </Text>
+            ) : null}
+            {checkIns.deliveryWarning ? (
+              <Text accessibilityRole="alert" style={[styles.sheetAlert, { color: colors.warning, fontSize: type.caption }]}>
+                {checkIns.deliveryWarning}
+              </Text>
+            ) : null}
+          </>
+        ) : checkIns.status === 'loading' ? (
+          <Text style={[styles.sheetHint, { color: colors.muted, fontSize: type.caption }]}>
+            {t('common.loading')}
+          </Text>
+        ) : (
           <Text
-            style={[
-              styles.aboutText,
-              { color: colors.textSecondary, fontSize: type.bodySmall, lineHeight: type.lineHeight(type.bodySmall) },
-            ]}>
+            accessibilityRole="alert"
+            style={[styles.sheetAlert, { color: checkIns.status === 'error' ? colors.danger : colors.muted, fontSize: type.caption }]}>
+            {checkIns.error ?? t('settings.checkIn.signIn')}
+          </Text>
+        )}
+      </Sheet>
+
+      {/* Privacy & Security sheet */}
+      <Sheet
+        visible={privacyOpen}
+        title="Privacy & Security"
+        subtitle="Account security · Privacy controls · Memory preferences & management"
+        onClose={() => setPrivacyOpen(false)}>
+        <Text style={[styles.sheetSectionLabel, { color: colors.muted, fontSize: type.micro }]}>
+          MEMORY
+        </Text>
+        {memoryError ? (
+          <Text accessibilityRole="alert" style={[styles.sheetAlert, { color: colors.danger, fontSize: type.caption }]}>
+            {memoryError}
+          </Text>
+        ) : null}
+        <SettingsGroup>
+          <SwitchRow
+            icon="sparkles-outline"
+            title="Let PADI remember with permission"
+            subtitle={memoryStatus === 'unauthorized'
+              ? 'Sign in to manage your account memory.'
+              : 'Only explicitly approved facts are stored in your account.'}
+            value={memoryEnabled}
+            disabled={memoryBusy || memoryStatus !== 'ready'}
+            onValueChange={(value) => {
+              if (value) {
+                setPrivacyOpen(false);
+                setMemoryConsentAccount(accountID);
+                setMemoryConsentOpen(true);
+              } else {
+                void setEnabled(false);
+              }
+            }}
+            accent
+          />
+          <SettingRow
+            icon="albums-outline"
+            title="Review remembered information"
+            subtitle={`${counts.active} in use · ${counts.paused} paused`}
+            onPress={() => {
+              setPrivacyOpen(false);
+              router.push('/memory');
+            }}
+          />
+        </SettingsGroup>
+
+        <Text style={[styles.sheetSectionLabel, { color: colors.muted, fontSize: type.micro }]}>
+          HOW PADI TALKS
+        </Text>
+        <SettingsGroup>
+          {personality.status === 'ready' && personality.preferences ? (
+            <>
+              <View style={styles.personalityControl}>
+                <Text style={[styles.personalityLabel, { color: colors.text, fontSize: type.body }]}>
+                  {t('settings.personality.humour')}
+                </Text>
+                <SegmentedControl
+                  accessibilityLabel={t('settings.personality.humour')}
+                  value={personality.preferences.humour}
+                  options={[
+                    { value: 'off', label: t('settings.personality.humour.off') },
+                    { value: 'subtle', label: t('settings.personality.humour.subtle') },
+                    { value: 'occasional', label: t('settings.personality.humour.occasional') },
+                    { value: 'frequent', label: t('settings.personality.humour.frequent') },
+                  ]}
+                  disabled={personality.saving}
+                  onChange={(humour) => { void personality.update({ humour }); }}
+                />
+              </View>
+              <View style={styles.personalityControl}>
+                <Text style={[styles.personalityLabel, { color: colors.text, fontSize: type.body }]}>
+                  {t('settings.personality.tone')}
+                </Text>
+                <SegmentedControl
+                  accessibilityLabel={t('settings.personality.tone')}
+                  value={personality.preferences.tone}
+                  options={[
+                    { value: 'adaptive', label: t('settings.personality.tone.adaptive') },
+                    { value: 'playful', label: t('settings.personality.tone.playful') },
+                    { value: 'gentle', label: t('settings.personality.tone.gentle') },
+                    { value: 'direct', label: t('settings.personality.tone.direct') },
+                    { value: 'serious', label: t('settings.personality.tone.serious') },
+                  ]}
+                  disabled={personality.saving}
+                  onChange={(tone) => { void personality.update({ tone }); }}
+                />
+              </View>
+              <SwitchRow
+                icon="sparkles-outline"
+                title={t('settings.personality.learn')}
+                subtitle={t('settings.personality.learn.hint')}
+                value={personality.preferences.learn_from_feedback}
+                disabled={personality.saving}
+                onValueChange={(learn_from_feedback) => { void personality.update({ learn_from_feedback }); }}
+              />
+            </>
+          ) : personality.status === 'loading' ? (
+            <Text style={[styles.sheetHint, { color: colors.muted, fontSize: type.caption }]}>
+              {t('common.loading')}
+            </Text>
+          ) : (
+            <Text
+              accessibilityRole={personality.status === 'error' ? 'alert' : undefined}
+              style={[styles.sheetHint, { color: personality.status === 'error' ? colors.danger : colors.muted, fontSize: type.caption }]}>
+              {personality.error ?? 'Sign in to manage your conversation style.'}
+            </Text>
+          )}
+          {personality.error && personality.status === 'ready' ? (
+            <Text accessibilityRole="alert" style={[styles.sheetAlert, { color: colors.danger, fontSize: type.caption }]}>
+              {personality.error}
+            </Text>
+          ) : null}
+        </SettingsGroup>
+
+        <PasswordSettings />
+
+        <Text style={[styles.sheetSectionLabel, { color: colors.muted, fontSize: type.micro }]}>
+          LOCAL CONTEXT & DEVICE
+        </Text>
+        <SettingsGroup>
+          <SettingRow
+            icon="partly-sunny-outline"
+            title="Check local weather"
+            subtitle="View current conditions for your area."
+            onPress={() => {
+              setPrivacyOpen(false);
+              router.push('/weather');
+            }}
+          />
+          <SettingRow
+            icon="phone-portrait-outline"
+            title="Manage device permissions"
+            subtitle={preferences.deviceActionsEnabled
+              ? 'Device actions are enabled with category controls.'
+              : 'Device actions are off.'}
+            value={preferences.deviceActionsEnabled ? 'Enabled' : 'Off'}
+            onPress={() => {
+              setPrivacyOpen(false);
+              router.push('/device-actions');
+            }}
+            accent
+          />
+        </SettingsGroup>
+      </Sheet>
+
+      {/* About sheet */}
+      <Sheet
+        visible={aboutOpen}
+        title="About PADI"
+        subtitle="App information and support"
+        onClose={() => setAboutOpen(false)}
+        scroll={false}>
+        <View style={styles.aboutSheet}>
+          <Text style={[styles.aboutBody, { color: colors.textSecondary, fontSize: type.bodySmall }]}>
             {t('settings.about.body')}
           </Text>
           <Text style={[styles.aboutVersion, { color: colors.muted, fontSize: type.micro }]}>
-            My PADI · version 1.0.0
+            PADI v1.0 · Built with care in Nigeria
+          </Text>
+          <Button
+            title="Visit PADI welcome page"
+            variant="secondary"
+            icon="home-outline"
+            onPress={() => {
+              setAboutOpen(false);
+              router.push('/onboarding/welcome');
+            }}
+          />
+          <Button
+            title={t('settings.reset')}
+            variant="ghost"
+            icon="refresh-outline"
+            onPress={() => {
+              setAboutOpen(false);
+              setResetOpen(true);
+            }}
+          />
+          <Text style={[styles.resetHint, { color: colors.muted, fontSize: type.micro }]}>
+            {t('settings.reset.hint')}
           </Text>
         </View>
+      </Sheet>
 
-        <Button
-          title={t('settings.reset')}
-          variant="ghost"
-          icon="refresh-outline"
-          onPress={() => setResetOpen(true)}
-        />
-        <Text style={[styles.resetHint, { color: colors.muted, fontSize: type.micro }]}>
-          {t('settings.reset.hint')}
-        </Text>
-      </ScrollView>
-
-      {/* Language sheet */}
+      {/* Membership info sheet */}
       <Sheet
-        visible={languageOpen}
-        title={t('settings.language')}
-        subtitle={t('settings.language.hint')}
-        onClose={() => setLanguageOpen(false)}
-        scroll={false}>
-        <View style={styles.pickerSheet}>
-          <LanguagePicker
-            selectedCode={preferences.languageCode}
-            onSelect={(language) => {
-              update({ languageCode: language.code });
-              setLanguageOpen(false);
-            }}
-            featuredLabel={t('onboarding.language.featured')}
-            othersLabel={t('onboarding.language.others')}
-          />
+        visible={membershipSheet !== null}
+        title={membershipSheet === 'benefits' ? 'PADI Premium' : 'Explore PADI Premium'}
+        subtitle={membershipSheet === 'benefits' ? 'Included with your account' : 'A more refined PADI experience'}
+        onClose={() => setMembershipSheet(null)}
+        scroll={false}
+        footer={<Button title="Close" variant="secondary" onPress={() => setMembershipSheet(null)} />}>
+        <View style={styles.infoSheetBody}>
+          {membershipSheet === 'benefits' ? (
+            <>
+              {[
+                'Refined response cards for structured answers',
+                'Rich burgundy and gold presentation',
+                'Modern Luxury typography and generous spacing',
+                'The same warm, funny, emotionally aware PADI',
+              ].map((benefit) => (
+                <View key={benefit} style={styles.benefitRow}>
+                  <Ionicons name="checkmark-circle" size={17} color={design.identityPill.star} />
+                  <Text style={[styles.infoText, { color: colors.text, fontSize: type.bodySmall }]}>
+                    {benefit}
+                  </Text>
+                </View>
+              ))}
+            </>
+          ) : (
+            <>
+              <Text style={[styles.infoText, { color: colors.text, fontSize: type.bodySmall }]}>
+                Your account is on the Standard plan. PADI Premium adds refined response cards and a rich burgundy-and-gold presentation while keeping PADI’s warm personality.
+              </Text>
+              <Text style={[styles.infoText, { color: colors.muted, fontSize: type.caption }]}>
+                Self-serve upgrades are not available in the app yet. Your account plan is managed by PADI.
+              </Text>
+            </>
+          )}
         </View>
       </Sheet>
 
-      {/* Country sheet */}
-      <Sheet
-        visible={countryOpen}
-        title="Country"
-        subtitle="Used for time, dates and local context."
-        onClose={() => setCountryOpen(false)}
-        scroll={false}>
-        <View style={styles.pickerSheet}>
-          {!!countryError && <Text accessibilityRole="alert" style={{color:colors.danger}}>{countryError}</Text>}
-          <CountryPicker
-            selectedCode={countryCode}
-            onSelect={async (selected) => {
-              setCountryError('');
-              try { const saved = await selectAccountCountry(selected.code); setAccountCountry(saved ?? null); setCountryOpen(false); }
-              catch (error) { setCountryError(error instanceof Error ? error.message : 'Your country could not sync.'); }
-            }}
-            searchPlaceholder={t('onboarding.country.search')}
-          />
-        </View>
-      </Sheet>
-
-      {/* Check-in time sheet */}
-      <Sheet
-        visible={checkInTimeTarget !== null}
-        title={checkInTimeTarget?.startsWith('quiet_hours') ? t('settings.checkIn.quietHours') : t('settings.checkIn.time')}
-        onClose={() => setCheckInTimeTarget(null)}>
-        <View style={styles.timeGrid}>
-          {timeSlots().map((slot) => {
-            const selected = checkIns.preferences && checkInTimeTarget
-              ? slot === checkIns.preferences[checkInTimeTarget]
-              : false;
-            return (
-              <Pressable
-                key={slot}
-                accessibilityRole="radio"
-                accessibilityState={{ selected }}
-                accessibilityLabel={formatTimeLabel(slot)}
-                onPress={() => {
-                  if (checkInTimeTarget && checkIns.preferences) {
-                    void checkIns.update(checkInTimePatch(checkInTimeTarget, slot, checkIns.preferences));
-                  }
-                  setCheckInTimeTarget(null);
-                }}
-                style={({ pressed }) => [
-                  styles.timeChip,
-                  {
-                    backgroundColor: selected ? colors.primary : colors.card,
-                    borderColor: selected ? colors.primary : colors.border,
-                    opacity: pressed ? 0.8 : 1,
-                  },
-                ]}>
-                <Text
-                  style={[
-                    styles.timeChipText,
-                    {
-                      color: selected ? colors.onPrimary : colors.textSecondary,
-                      fontSize: type.caption,
-                    },
-                  ]}>
-                  {formatTimeLabel(slot)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </Sheet>
-
-      <MemoryConsentDialog visible={memoryConsentOpen} accountID={memoryConsentAccount} onClose={() => setMemoryConsentOpen(false)} />
+      <MemoryConsentDialog
+        visible={memoryConsentOpen}
+        accountID={memoryConsentAccount}
+        onClose={() => setMemoryConsentOpen(false)}
+      />
       <ConfirmDialog
         visible={resetOpen}
         title={t('settings.reset')}
@@ -633,78 +1414,199 @@ export default function SettingsScreen() {
           router.replace('/onboarding/welcome');
         }}
       />
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  content: { padding: spacing.base, paddingBottom: spacing.xxxl, gap: spacing.sm },
-  header: { gap: 2, marginBottom: spacing.sm },
-  title: { fontFamily: fonts.heading, letterSpacing: -0.4 },
-  subtitle: { fontFamily: fonts.regular },
-  appearanceCard: {
-    borderRadius: radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: spacing.base,
-    gap: spacing.base,
-  },
-  swatches: { flexDirection: 'row', gap: spacing.base },
-  swatchItem: { flex: 1, gap: spacing.xs, alignItems: 'center' },
-  swatch: {
-    width: '100%',
-    height: 62,
-    borderRadius: radius.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: spacing.sm,
-    gap: spacing.xs,
+  safe: { flex: 1 },
+  column: { flex: 1, width: '100%', alignSelf: 'center' },
+  content: { paddingHorizontal: spacing.base, paddingTop: 14, gap: 10 },
+  surface: { borderWidth: 1, overflow: 'hidden' },
+
+  membershipBanner: {
+    minHeight: 88,
+    borderRadius: 20,
+    borderWidth: 1,
+    overflow: 'hidden',
+    position: 'relative',
+    padding: 14,
     justifyContent: 'center',
   },
-  swatchBubble: { height: 12, width: '62%', borderRadius: 6 },
-  swatchBubbleAlt: { width: '42%' },
-  swatchLabel: { fontFamily: fonts.medium },
-  presentationBlock: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: spacing.md, gap: spacing.xs },
-  presentationTitle: { fontFamily: fonts.semibold },
-  presentationHint: { fontFamily: fonts.regular, marginBottom: spacing.xs },
+  premiumMembershipBanner: { minHeight: 106, borderRadius: 22 },
+  membershipBannerRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  membershipBannerIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  membershipBannerText: { flex: 1, minWidth: 0, gap: 2 },
+  membershipTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  membershipBannerTitle: { letterSpacing: -0.1 },
+  membershipBannerDetails: { fontFamily: fonts.regular },
+  membershipBannerDescription: { fontFamily: fonts.regular },
+  membershipBannerActions: { flexDirection: 'row', gap: 8, marginTop: 10, marginLeft: 48 },
+  bannerAction: {
+    minHeight: 28,
+    minWidth: 78,
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bannerActionText: { fontFamily: fonts.semibold },
+  exploreButton: {
+    height: 30,
+    minWidth: 64,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activeBadge: {
+    height: 19,
+    borderRadius: 7,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activeBadgeText: { fontFamily: fonts.bold, letterSpacing: 0.65 },
+
+  settingsCard: { padding: 14, gap: 10 },
+  navCard: { minHeight: 76 },
+  navCardRow: {
+    minHeight: 74,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 },
+  cardIconTile: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  cardHeaderText: { flex: 1, minWidth: 0, gap: 2 },
+  cardTitle: { fontFamily: fonts.semibold },
+  cardSubtitle: { fontFamily: fonts.regular, lineHeight: 14 },
+  switchHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  divider: { height: StyleSheet.hairlineWidth },
+
+  segmentTrack: {
+    flexDirection: 'row',
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 2,
+    gap: 2,
+    height: 32,
+  },
+  segmentOption: {
+    flex: 1,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    paddingHorizontal: 4,
+  },
+  segmentLabel: { letterSpacing: 0.05 },
+
+  cardLinkRow: {
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  cardLinkText: { flex: 1, minWidth: 0, gap: 1 },
+  cardLinkTitle: { fontFamily: fonts.semibold },
+  cardLinkSubtitle: { fontFamily: fonts.regular, lineHeight: 13 },
+  cardLinkValue: { fontFamily: fonts.medium, maxWidth: 130, textAlign: 'right' },
+
+  languagePills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  languagePill: {
+    height: 25,
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  languagePillText: { letterSpacing: 0.05 },
+  currentLanguage: { fontFamily: fonts.regular, marginTop: -4 },
+  countryRow: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  countryText: { flex: 1, minWidth: 0, gap: 1 },
+  countryTitle: { fontFamily: fonts.semibold },
+  countrySubtitle: { fontFamily: fonts.regular },
+  countryValue: { fontFamily: fonts.medium, maxWidth: 120, textAlign: 'right' },
+  inlineError: { fontFamily: fonts.medium, lineHeight: 15 },
+
+  footer: { fontFamily: fonts.regular, textAlign: 'center', marginTop: 6 },
+
+  pickerSheet: { height: 440 },
+  sheetStack: { gap: 12 },
+  sheetHint: { fontFamily: fonts.regular, lineHeight: 19 },
+  sheetMeta: { fontFamily: fonts.regular, paddingHorizontal: spacing.base, paddingVertical: spacing.md },
+  sheetAlert: { fontFamily: fonts.medium, lineHeight: 18 },
+  sheetSectionLabel: {
+    fontFamily: fonts.semibold,
+    letterSpacing: 0.9,
+    marginTop: 4,
+  },
+
+  timePanel: {
+    marginHorizontal: spacing.base,
+    marginBottom: spacing.md,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 10,
+    gap: 8,
+  },
+  timePanelTitle: { fontFamily: fonts.semibold },
+  timeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  timeChip: {
+    minWidth: 62,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  timeChipText: { fontFamily: fonts.medium },
+
   textSizeRow: { paddingHorizontal: spacing.base, paddingVertical: spacing.md, gap: spacing.md },
   textSizeHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   iconChip: {
     width: 36,
     height: 36,
-    borderRadius: radius.sm,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   textSizeLabel: { flex: 1, fontFamily: fonts.medium },
   textSizeValue: { fontFamily: fonts.semibold },
   textSizeButtons: { flexDirection: 'row', gap: spacing.sm },
-  personalityControl: { paddingHorizontal: spacing.base, paddingVertical: spacing.sm, gap: spacing.sm },
-  personalityLabel: { fontFamily: fonts.medium },
-  personalityMessage: { padding: spacing.base, fontFamily: fonts.regular },
   textSizeButton: {
     flex: 1,
     height: 44,
-    borderRadius: radius.md,
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  aboutCard: {
-    borderRadius: radius.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: spacing.base,
-    gap: spacing.sm,
-  },
-  aboutText: { fontFamily: fonts.regular },
+
+  personalityControl: { paddingHorizontal: spacing.base, paddingVertical: spacing.sm, gap: spacing.sm },
+  personalityLabel: { fontFamily: fonts.medium },
+
+  aboutSheet: { gap: 12 },
+  aboutBody: { fontFamily: fonts.regular, lineHeight: 21 },
   aboutVersion: { fontFamily: fonts.medium },
-  resetHint: { fontFamily: fonts.regular, textAlign: 'center', marginTop: -spacing.xs },
-  pickerSheet: { height: 440 },
-  timeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  timeChip: {
-    borderRadius: radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  timeChipText: { fontFamily: fonts.medium },
+  resetHint: { fontFamily: fonts.regular, textAlign: 'center' },
+
+  infoSheetBody: { gap: 12 },
+  benefitRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 9 },
+  infoText: { flex: 1, fontFamily: fonts.regular, lineHeight: 21 },
 });

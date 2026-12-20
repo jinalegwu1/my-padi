@@ -4,17 +4,18 @@ import {
   DMSans_500Medium,
   DMSans_600SemiBold,
   DMSans_700Bold,
+  DMSans_800ExtraBold,
 } from '@expo-google-fonts/dm-sans';
 import { Manrope_600SemiBold, Manrope_700Bold } from '@expo-google-fonts/manrope';
 import { useFonts } from 'expo-font';
 import * as Notifications from 'expo-notifications';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider, usePathname, useRouter } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { ActivityIndicator, Platform, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { fonts, palette } from '@/constants/theme';
+import { fonts, useChatDesign } from '@/constants/theme';
 import { usePreferences } from '@/hooks/use-preferences';
 import { usePushDeviceLifecycle } from '@/hooks/use-push-device-lifecycle';
 import { PreferencesProvider } from '@/hooks/use-preferences';
@@ -33,25 +34,24 @@ Notifications.setNotificationHandler({
 /** Applies the user's appearance choice to the navigation theme. */
 function ThemedStack() {
   const router = useRouter();
-  const pathname = usePathname();
   const { newChat } = useChat();
   const system = useColorScheme();
   const { preferences, status } = usePreferences();
+  const design = useChatDesign();
   usePushDeviceLifecycle(preferences.languageCode);
   const mode = preferences.appearance;
   const scheme = mode === 'system' ? (system === 'dark' ? 'dark' : 'light') : mode;
-  const colors = palette[scheme];
   const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
 
   const navTheme = {
     ...base,
     colors: {
       ...base.colors,
-      background: colors.background,
-      card: colors.card,
-      text: colors.text,
-      border: colors.border,
-      primary: colors.primary,
+      background: design.background,
+      card: design.card.background,
+      text: design.card.title,
+      border: design.card.border,
+      primary: design.nav.activePill,
     },
   };
 
@@ -83,9 +83,9 @@ function ThemedStack() {
           flex: 1,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: colors.background,
+          backgroundColor: design.background,
         }}>
-        <ActivityIndicator color={colors.primary} />
+        <ActivityIndicator color={scheme === 'dark' ? design.topAccent : design.nav.activePill} />
       </View>
     );
   }
@@ -105,18 +105,21 @@ function ThemedStack() {
           options={{ headerShown: true, title: 'Not found', headerTitleStyle: { fontFamily: fonts.heading } }}
         />
       </Stack>
-      <StatusBar style={pathname.startsWith('/onboarding/') || pathname === '/auth' || scheme === 'dark' ? 'light' : 'dark'} />
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
     </ThemeProvider>
   );
 }
 
 export default function RootLayout() {
+  const system = useColorScheme();
+  const scheme = system === 'dark' ? 'dark' : 'light';
   const [fontsLoaded] = useFonts({
     DMSans_400Regular,
     DMSans_400Regular_Italic,
     DMSans_500Medium,
     DMSans_600SemiBold,
     DMSans_700Bold,
+    DMSans_800ExtraBold,
     Manrope_600SemiBold,
     Manrope_700Bold,
   });
@@ -138,9 +141,9 @@ export default function RootLayout() {
           flex: 1,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: '#101828',
+          backgroundColor: scheme === 'dark' ? '#171211' : '#FBF9F2',
         }}>
-        <ActivityIndicator color="#536DFE" />
+        <ActivityIndicator color={scheme === 'dark' ? '#D8B45C' : '#5C091A'} />
       </View>
     );
   }

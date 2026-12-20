@@ -3,7 +3,7 @@ import { memo, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { MarkdownMessage } from '@/components/chat/markdown-message';
-import { radius, spacing, useColors, usePadiPresentation } from '@/constants/theme';
+import { useChatDesign } from '@/constants/theme';
 import { isStructuredResponse } from '@/lib/padi-format';
 
 /**
@@ -11,26 +11,25 @@ import { isStructuredResponse } from '@/lib/padi-format';
  * structured answers become an elegant response card with a gold accent bar.
  */
 export const PadiResponse = memo(function PadiResponse({ text }: { text: string }) {
-  const colors = useColors('chat');
-  const presentation = usePadiPresentation();
+  const design = useChatDesign();
   const structured = useMemo(() => isStructuredResponse(text), [text]);
 
-  if (presentation.premium) {
-    const gradient = [presentation.surface, presentation.surfaceAlt] as const;
+  if (design.premium) {
+    const gradient = design.padi.gradient ?? [design.padi.background, design.padi.background];
 
     if (structured) {
       return (
         <LinearGradient
           testID="padi-response-card"
-          colors={gradient}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
+          colors={gradient as unknown as readonly [string, string]}
+          start={{ x: 0, y: 1 }}
+          end={{ x: 1, y: 0 }}
           style={[
             styles.premiumCard,
-            { borderColor: presentation.border },
-            presentation.cardShadow,
+            { borderColor: design.padi.border },
+            design.padi.shadow,
           ]}>
-          <View style={[styles.accentBar, { backgroundColor: presentation.accent }]} />
+          <View style={[styles.accentBar, { backgroundColor: design.padi.accent }]} />
           <View style={styles.cardContent}>
             <MarkdownMessage text={text} />
           </View>
@@ -41,13 +40,13 @@ export const PadiResponse = memo(function PadiResponse({ text }: { text: string 
     return (
       <LinearGradient
         testID="padi-response-bubble"
-        colors={gradient}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
+        colors={gradient as unknown as readonly [string, string]}
+        start={{ x: 0, y: 1 }}
+        end={{ x: 1, y: 0 }}
         style={[
           styles.premiumBubble,
-          { borderColor: presentation.border },
-          presentation.cardShadow,
+          { borderColor: design.padi.border },
+          design.padi.shadow,
         ]}>
         <MarkdownMessage text={text} />
       </LinearGradient>
@@ -61,9 +60,10 @@ export const PadiResponse = memo(function PadiResponse({ text }: { text: string 
         styles.standardBubble,
         structured && styles.standardStructured,
         {
-          backgroundColor: colors.padiBubble,
-          borderColor: colors.border,
+          backgroundColor: design.padi.background,
+          borderColor: design.padi.border,
         },
+        design.padi.shadow,
       ]}>
       <MarkdownMessage text={text} />
     </View>
@@ -72,44 +72,47 @@ export const PadiResponse = memo(function PadiResponse({ text }: { text: string 
 
 const styles = StyleSheet.create({
   standardBubble: {
-    borderRadius: radius.lg,
-    borderTopStartRadius: 6,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: spacing.base,
-    paddingVertical: spacing.md + 2,
+    borderRadius: 22,
+    borderTopLeftRadius: 6,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
     flexShrink: 1,
     minWidth: 0,
+    maxWidth: '100%',
   },
   standardStructured: {
-    paddingHorizontal: spacing.base + 2,
-    paddingVertical: spacing.base,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
   },
   premiumBubble: {
-    borderRadius: radius.lg + 2,
-    borderTopStartRadius: 6,
+    borderRadius: 22,
+    borderTopLeftRadius: 6,
     borderWidth: 1,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.base,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     flexShrink: 1,
     minWidth: 0,
+    maxWidth: '100%',
   },
   premiumCard: {
-    borderRadius: radius.lg + 2,
-    borderTopStartRadius: 8,
+    borderRadius: 22,
+    borderTopLeftRadius: 6,
     borderWidth: 1,
-    paddingLeft: spacing.xl,
-    paddingRight: spacing.lg,
-    paddingVertical: spacing.lg,
+    paddingLeft: 27,
+    paddingRight: 18,
+    paddingVertical: 16,
     flexShrink: 1,
     minWidth: 0,
+    maxWidth: '100%',
   },
   accentBar: {
     position: 'absolute',
-    left: 10,
-    top: spacing.base,
-    bottom: spacing.base,
+    left: 12,
+    top: 18,
+    bottom: 18,
     width: 3,
-    borderRadius: 2,
+    borderRadius: 1.5,
   },
   cardContent: { flexShrink: 1, minWidth: 0 },
 });

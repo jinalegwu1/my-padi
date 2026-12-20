@@ -83,6 +83,24 @@ export type Message = {
   responseFeedback?: ResponseRating;
   /** True while PADI's reply is still being "composed". */
   pending?: boolean;
+  /** True when a send failed and the user can retry inline. */
+  failed?: boolean;
+  /** Human-readable failure reason for a failed or interrupted message. */
+  error?: string;
+};
+
+export type ConversationSummary = {
+  id: string;
+  title: string;
+  preview: string;
+  updatedAt: number;
+  messageCount: number;
+  searchText: string;
+};
+
+export type ConversationMeta = {
+  title?: string;
+  deleted?: boolean;
 };
 
 export type Conversation = {

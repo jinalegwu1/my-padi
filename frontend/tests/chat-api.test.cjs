@@ -38,6 +38,16 @@ test('external cancellation aborts the chat request', async () => {
   } finally { global.fetch = previous; }
 });
 
+test('network failures become a clear retryable message', async () => {
+  const previous = global.fetch;
+  global.fetch = async () => { throw new TypeError('Failed to fetch'); };
+  try {
+    await assert.rejects(api.loginAccount('+2348095550147', 'secret'), {
+      message: 'PADI could not reach the server. Check your connection and try again.',
+    });
+  } finally { global.fetch = previous; }
+});
+
 test('text chat sends an authenticated streaming request and exposes deltas before completion',async()=>{
   const previous=global.XMLHttpRequest;
   const chunks=[

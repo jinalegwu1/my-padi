@@ -1,5 +1,5 @@
 
-import type { Message } from '@/types';
+import type { ConversationMeta, ConversationSummary, Message } from '@/types';
 
 /** Account-tagged replies may contain private recalled facts. */
 export function visibleChatMessages(messages: Message[], userID: string) {
@@ -46,10 +46,26 @@ export function conversationMessages(messages: Message[], conversationID: string
   );
 }
 
-export function conversationHistory(messages: Message[], userID: string) {
+function collapse(value: string) {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+export function conversationHistory(
+  messages: Message[],
+  userID: string,
+  meta: Record<string, ConversationMeta> = {},
+): ConversationSummary[] {
   const history = new Map<
     string,
-    { id: string; title: string; updatedAt: number; hasUserTitle: boolean }
+    {
+      id: string;
+      title: string;
+      preview: string;
+      updatedAt: number;
+      messageCount: number;
+      searchText: string;
+      hasUserTitle: boolean;
+    }
   >();
 
   for (const message of messages) {
@@ -61,17 +77,34 @@ export function conversationHistory(messages: Message[], userID: string) {
 
     const id = message.conversationID ?? originalConversation;
     const existing = history.get(id);
-    const useTitle = !existing || (message.role === 'user' && !existing.hasUserTitle);
+    const text = collapse(message.text);
+    const useTitle =
+      !existing ||
+      (message.role === 'user' && !existing.hasUserTitle) ||
+      (!existing.title && text.length > 0);
+    const preview = message.role === 'user' ? `You: ${text}` : text;
 
     history.set(id, {
       id,
-      title: useTitle
-        ? message.text.replace(/\s+/g, ' ').trim().slice(0, 70)
-        : existing.title,
+      title: useTitle ? text.slice(0, 70) : existing.title,
+      preview: preview.slice(0, 90),
       hasUserTitle: message.role === 'user' || existing?.hasUserTitle === true,
       updatedAt: Math.max(existing?.updatedAt ?? 0, message.createdAt),
+      messageCount: (existing?.messageCount ?? 0) + 1,
+      searchText: `${existing?.searchText ?? ''} ${text}`.trim().toLowerCase(),
     });
   }
 
-  return [...history.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+  return [...history.values()]
+    .map((entry) => {
+      const saved = meta[`${userID}:${entry.id}`];
+      return {
+        ...entry,
+        title: saved?.title?.trim() || entry.title,
+        deleted: saved?.deleted === true,
+      };
+    })
+    .filter((entry) => !entry.deleted)
+    .map(({ deleted: _deleted, ...entry }) => entry)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }

@@ -26,6 +26,19 @@ const executablePath = process.env.PADI_BROWSER_EXECUTABLE ||
     page.setDefaultTimeout(20000);
     page.setDefaultNavigationTimeout(120000);
     await page.route('**/v1/account/country', route => route.fulfill({ json: { country_code: 'NG' } }));
+    await page.route('**/v1/account/entitlement', route => route.fulfill({ json: { entitlement: session.user.entitlement || 'standard' } }));
+    await page.route('**/v1/memory', route => route.fulfill({ json: { enabled: true, revision: 0, items: [] } }));
+    const checkInPreferences = {
+      morning_enabled: false, morning_time: '08:00',
+      afternoon_enabled: false, afternoon_time: '13:00',
+      evening_enabled: false, evening_time: '20:00',
+      timezone: 'UTC', quiet_hours_enabled: false,
+      quiet_hours_start: '22:00', quiet_hours_end: '07:00',
+    };
+    await page.route('**/v1/check-ins/preferences', async route => {
+      if (route.request().method() === 'PATCH') Object.assign(checkInPreferences, route.request().postDataJSON());
+      return route.fulfill({ json: checkInPreferences });
+    });
     const thread = page.getByLabel('Conversation messages');
     const sends = [];
     const openings = [];
@@ -34,7 +47,7 @@ const executablePath = process.env.PADI_BROWSER_EXECUTABLE ||
     await page.route('**/v1/chat', async route => {
       const request = route.request().postDataJSON();
       if (request.greeting) {
-        openings.push(JSON.parse(request.messages.at(-1).content.split('\n')[1]));
+        openings.push({ language: request.language, messageCount: request.messages.length });
         return route.fulfill({ json: { reply: 'Check-in ' + openings.length, memory_revision: 0 } });
       }
       turns.push(request.messages);
@@ -81,7 +94,9 @@ const executablePath = process.env.PADI_BROWSER_EXECUTABLE ||
     await menu();
     await page.getByRole('button', { name: /New chat/ }).click();
     await thread.getByText('Check-in 2', { exact: true }).waitFor();
-    assert.notEqual(openings[0].gist_seed, openings[1].gist_seed);
+    assert.equal(openings.length, 2);
+    assert.equal(openings[1].messageCount, 0, 'A fresh greeting must not forward the previous conversation.');
+    assert.equal(openings[1].language, 'en-NG');
     assert.equal(await thread.getByText('Enter sends this message', {exact:true}).count(), 0);
     await page.reload();
     await thread.getByText('Check-in 3', { exact: true }).waitFor();

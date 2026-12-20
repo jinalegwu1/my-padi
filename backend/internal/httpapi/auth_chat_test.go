@@ -46,7 +46,7 @@ func (service testAuthAPI) SetPassword(context.Context, string, string, string, 
 }
 
 func TestPasswordAuthEndpointsReturnSessions(t *testing.T) {
-	session := auth.Session{Token: "password-test-token", ExpiresAt: time.Now().Add(time.Hour), User: auth.User{ID: "test-user", FullName: "Test"}}
+	session := auth.Session{Token: "password-test-token", ExpiresAt: time.Now().Add(time.Hour), User: auth.User{ID: "test-user", FullName: "Test", Entitlement: auth.EntitlementPremium}}
 	for _, test := range []struct{ path, body string }{
 		{"/v1/auth/login", `{"phone_number":"+2348012345678","password":"correct horse battery"}`},
 		{"/v1/auth/register", `{"full_name":"Test","date_of_birth":"1990-01-01","phone_number":"+2348012345678","password":"correct horse battery"}`},
@@ -59,7 +59,7 @@ func TestPasswordAuthEndpointsReturnSessions(t *testing.T) {
 			if err := json.Unmarshal(response.Body.Bytes(), &returned); err != nil {
 				t.Fatal(err)
 			}
-			if response.Code != http.StatusOK || returned.Token != session.Token || strings.Contains(response.Body.String(), "challenge_id") {
+			if response.Code != http.StatusOK || returned.Token != session.Token || returned.User.Entitlement != auth.EntitlementPremium || strings.Contains(response.Body.String(), "challenge_id") {
 				t.Fatal("password auth did not return HTTP 200 with a session")
 			}
 			if response.Header().Get("Cache-Control") != "no-store" {

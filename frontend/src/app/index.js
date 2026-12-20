@@ -4,37 +4,57 @@ import { createElement, useEffect, useState } from 'react';
 import { usePreferences } from '@/hooks/use-preferences';
 import { readSession } from '@/lib/session';
 import { syncAccountCountry } from '@/lib/account-country';
+import {
+  applyEntitlementPreference,
+  normalizeEntitlement,
+  syncAccountEntitlement,
+} from '@/lib/account-entitlement';
 
 export default function Index() {
-  const { preferences } = usePreferences();
+  const { status } = usePreferences();
   const [route, setRoute] = useState(null);
 
   useEffect(() => {
-    if (!preferences.onboarded) {
-      let active = true;
+    if (status === 'loading') return;
+    let active = true;
 
-      async function resume() {
-        const session = await readSession();
-        const country = session && await syncAccountCountry(session);
-
-        if (active) {
-          setRoute(country ? '/chat' : '/onboarding/welcome');
-        }
+    async function resume() {
+      const session = await readSession();
+      if (!session) {
+        if (active) setRoute('/onboarding/welcome');
+        return;
       }
 
-      void resume().catch(() => {
-        if (active) setRoute('/onboarding/welcome');
-      });
+      let country = '';
+      try {
+        country = await syncAccountCountry(session);
+      } catch {
+        country = '';
+      }
 
-      return () => {
-        active = false;
-      };
+      let entitlement = normalizeEntitlement(session.user.entitlement);
+      try {
+        entitlement = await syncAccountEntitlement(session);
+      } catch {
+        // Keep the entitlement carried by the stored session.
+      }
+      try {
+        await applyEntitlementPreference(entitlement);
+      } catch {
+        // The current presentation remains usable if preferences cannot be written.
+      }
+
+      if (active) setRoute(country ? '/chat' : '/onboarding/country');
     }
-  }, [preferences.onboarded]);
 
-  const href = preferences.onboarded
-    ? '/chat'
-    : route;
+    void resume().catch(() => {
+      if (active) setRoute('/onboarding/welcome');
+    });
 
-  return href ? createElement(Redirect, { href }) : null;
+    return () => {
+      active = false;
+    };
+  }, [status]);
+
+  return route ? createElement(Redirect, { href: route }) : null;
 }

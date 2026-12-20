@@ -8,7 +8,7 @@ import { hasBackend } from '@/lib/config';
 import { chatContext, conversationHistory, conversationMessages } from '@/lib/chat-context';
 import { nextCheckIn } from '@/lib/greeting';
 import { clearSession, readSession, subscribeSession } from '@/lib/session';
-import type { Message, ResponseRating } from '@/types';
+import type { ConversationMeta, Message, ResponseRating } from '@/types';
 
 type SendResult = { status: 'sent' | 'unauthorized' | 'failed' | 'ignored'; reply?: string; messageID?: string };
 const ChatContext = createContext<ReturnType<typeof useChatState> | null>(null);
@@ -17,16 +17,27 @@ type SendOptions = {
   signal?: AbortSignal;
   onDelta?: (delta: string) => void;
   greetingLanguage?: string;
+  /** Failed or interrupted messages replaced by a retry. */
+  replaceIDs?: string[];
 };
 
 function useChatState() {
   const [savedMessages, setMessages, status] = usePersistentState<Message[]>('chat-messages', []);
   const latest = useRef(savedMessages);
   latest.current = savedMessages;
+  const [conversationMeta, setConversationMeta] = usePersistentState<Record<string, ConversationMeta>>(
+    'conversation-meta',
+    {},
+  );
+  const metaLatest = useRef(conversationMeta);
+  metaLatest.current = conversationMeta;
   const [conversationID, setConversationID] = useState(() => nextId('chat'));
   const selected = useRef(conversationID);
   const messages = useMemo(() => conversationMessages(savedMessages, conversationID), [savedMessages, conversationID]);
-  const historyFor = useCallback((owner: string) => conversationHistory(latest.current, owner), []);
+  const historyFor = useCallback(
+    (owner: string) => conversationHistory(latest.current, owner, metaLatest.current),
+    [],
+  );
   const [isThinking, setIsThinking] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const active = useRef<AbortController | null>(null);
@@ -45,18 +56,71 @@ function useChatState() {
 
   const newChat = useCallback(() => selectConversation(nextId('chat')), [selectConversation]);
 
+  const renameConversation = useCallback((owner: string, id: string, title: string) => {
+    const key = `${owner}:${id}`;
+    const nextTitle = title.replace(/\s+/g, ' ').trim();
+    setConversationMeta(prev => {
+      const existing = prev[key] ?? {};
+      if (!nextTitle) {
+        const { title: _removed, ...rest } = existing;
+        return { ...prev, [key]: rest };
+      }
+      return { ...prev, [key]: { ...existing, title: nextTitle } };
+    });
+  }, [setConversationMeta]);
+
+  const deleteConversation = useCallback((owner: string, id: string) => {
+    const key = `${owner}:${id}`;
+    setConversationMeta(prev => ({
+      ...prev,
+      [key]: { ...(prev[key] ?? {}), deleted: true },
+    }));
+    if (selected.current === id) {
+      selectConversation(nextId('chat'));
+    }
+  }, [selectConversation, setConversationMeta]);
+
   useEffect(() => {
-    const unsubscribe = subscribeSession(newChat);
-    return () => { epoch.current++; active.current?.abort(); unsubscribe(); };
+    let activeEffect = true;
+    let identity: string | undefined;
+    const sessionIdentity = (session: Awaited<ReturnType<typeof readSession>>) =>
+      session ? `${session.user.id}:${session.token}` : '';
+
+    void readSession()
+      .then((session) => {
+        if (activeEffect) identity = sessionIdentity(session);
+      })
+      .catch(() => {
+        if (activeEffect) identity = '';
+      });
+
+    const unsubscribe = subscribeSession(() => {
+      void readSession()
+        .then((session) => {
+          if (!activeEffect) return;
+          const nextIdentity = sessionIdentity(session);
+          if (identity !== undefined && nextIdentity === identity) return;
+          identity = nextIdentity;
+          newChat();
+        })
+        .catch(() => {});
+    });
+    return () => {
+      activeEffect = false;
+      epoch.current++;
+      active.current?.abort();
+      unsubscribe();
+    };
   }, [newChat]);
 
   const performSend = useCallback(async (
     rawText: string,
     expectedUserID?: string,
-    { signal, onDelta, greetingLanguage }: SendOptions = {},
+    { signal, onDelta, greetingLanguage, replaceIDs }: SendOptions = {},
   ): Promise<SendResult> => {
     const text = rawText.trim();
     const isGreeting = greetingLanguage !== undefined;
+    const replacements = new Set(replaceIDs ?? []);
 
     if ((!text && !isGreeting) || active.current || status !== 'ready' || signal?.aborted) {
       return { status: 'ignored' };
@@ -87,7 +151,15 @@ function useChatState() {
       prev.filter(message => message.id !== pending?.id && message.id !== userMessage?.id),
     );
 
-    const keepPartialStream = () => setMessages(prev =>
+    const failUserTurn = (failureMessage: string) => setMessages(prev => {
+      const withoutPending = prev.filter(message => message.id !== pending?.id);
+      if (!userMessage) return withoutPending;
+      return withoutPending.map(message => message.id === userMessage!.id
+        ? { ...message, pending: false, backendChat: false, failed: true, error: failureMessage }
+        : message);
+    });
+
+    const keepPartialStream = (failureMessage: string) => setMessages(prev =>
       prev.map(message => message.id === userMessage?.id
         ? { ...message, backendChat: false, memoryRevision: requestMemoryRevision }
         : message.id === pending?.id
@@ -98,6 +170,7 @@ function useChatState() {
               backendChat: false,
               memoryRevision: requestMemoryRevision,
               partial: true,
+              error: failureMessage,
             }
           : message),
     );
@@ -130,7 +203,10 @@ function useChatState() {
         conversationID: threadID,
       };
 
-      const thread = conversationMessages(latest.current, threadID);
+      const snapshot = replacements.size
+        ? latest.current.filter(message => !replacements.has(message.id))
+        : latest.current;
+      const thread = conversationMessages(snapshot, threadID);
       const context = chatContext(thread, session.user.id);
       const cue = isGreeting ? nextCheckIn(latest.current, session.user.id) : undefined;
 
@@ -138,7 +214,12 @@ function useChatState() {
 
       requestMemoryRevision = context.memoryRevision;
 
-      setMessages(prev => [...prev, ...(userMessage ? [userMessage] : []), pending!]);
+      setMessages(prev => {
+        const base = replacements.size
+          ? prev.filter(message => !replacements.has(message.id))
+          : prev;
+        return [...base, ...(userMessage ? [userMessage] : []), pending!];
+      });
 
       try {
         const requestMessages = isGreeting
@@ -199,27 +280,39 @@ function useChatState() {
 
         return { status: 'sent', reply: response.reply, messageID: replyID };
       } catch (error) {
+        const failureMessage = error instanceof Error
+          ? error.message
+          : 'PADI could not respond. Please try again.';
+
         if (controller.signal.aborted || started !== epoch.current) {
-          if (started === epoch.current && streamedText.trim()) keepPartialStream();
+          if (started === epoch.current && streamedText.trim()) {
+            keepPartialStream('PADI’s response was interrupted.');
+          }
           else removeTurn();
           return { status: 'ignored' };
         }
 
-        if (streamedText.trim()) keepPartialStream();
-        else removeTurn();
-
         if (error instanceof APIError && error.status === 401) {
+          removeTurn();
           const currentSession = await readSession();
           if (started !== epoch.current || currentSession?.token !== session.token) return { status: 'ignored' };
           await clearSession();
           return { status: 'unauthorized' };
         }
 
-        throw error;
+        if (streamedText.trim()) keepPartialStream(failureMessage);
+        else failUserTurn(failureMessage);
+
+        setSendError(failureMessage);
+        return { status: 'failed' };
       }
     } catch (error) {
       if (controller.signal.aborted || started !== epoch.current) return { status: 'ignored' };
-      setSendError(error instanceof Error ? error.message : 'PADI could not respond. Please try again.');
+      const failureMessage = error instanceof Error
+        ? error.message
+        : 'PADI could not respond. Please try again.';
+      if (userMessage) failUserTurn(failureMessage);
+      setSendError(failureMessage);
       return { status: 'failed' };
     } finally {
       signal?.removeEventListener('abort', abort);
@@ -248,6 +341,28 @@ function useChatState() {
     languageCode = 'en-NG',
     signal?: AbortSignal,
   ) => performSend('', owner, { signal, greetingLanguage: languageCode }), [performSend]);
+
+  const retryMessage = useCallback(async (messageID: string, owner: string): Promise<SendResult> => {
+    const target = latest.current.find(message => message.id === messageID);
+    if (!target || target.backendUserID !== owner) return { status: 'ignored' };
+    if ((target.conversationID ?? 'original') !== selected.current) return { status: 'ignored' };
+
+    if (target.role === 'user' && target.failed) {
+      return performSend(target.text, owner, { replaceIDs: [target.id] });
+    }
+
+    if (target.role === 'padi' && target.partial) {
+      let preceding: Message | undefined;
+      for (const message of latest.current) {
+        if (message.id === target.id) break;
+        if (message.role === 'user' && message.conversationID === target.conversationID) preceding = message;
+      }
+      if (!preceding) return { status: 'ignored' };
+      return performSend(preceding.text, owner, { replaceIDs: [preceding.id, target.id] });
+    }
+
+    return { status: 'ignored' };
+  }, [performSend]);
 
   const rateResponse = useCallback(async (messageID: string, rating: ResponseRating) => {
     const message = latest.current.find(item => item.id === messageID);
@@ -285,8 +400,11 @@ function useChatState() {
     sendStreamingText,
     greet,
     rateResponse,
+    retryMessage,
     conversationID,
     historyFor,
+    renameConversation,
+    deleteConversation,
     selectConversation,
     newChat,
   };

@@ -465,6 +465,7 @@ func writeServerEvent(w io.Writer, name string, value any) error {
 var conversationLanguages = map[string]string{
 	"en-NG":  "English with natural Nigerian English phrasing",
 	"en-GB":  "English",
+	"en-US":  "American English",
 	"pcm-NG": "Nigerian Pidgin",
 	"fr-FR":  "French", "pt-BR": "Portuguese", "es-ES": "Spanish",
 	"ar-SA":  "Arabic", "sw-KE": "Swahili", "ha-NG": "Hausa",

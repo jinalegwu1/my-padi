@@ -54,24 +54,24 @@ const combos = [
 
 const expected = {
   'standard-light': {
-    body: 'rgb(25, 55, 47)',
-    userBubble: 'rgb(234, 240, 229)',
-    padiSurface: 'rgb(255, 254, 250)',
+    body: 'rgb(44, 34, 34)',
+    userBubble: 'rgb(92, 9, 26)',
+    padiSurface: 'rgb(255, 253, 248)',
   },
   'standard-dark': {
-    body: 'rgb(240, 243, 232)',
-    userBubble: 'rgb(43, 68, 54)',
-    padiSurface: 'rgb(30, 50, 42)',
+    body: 'rgb(247, 238, 227)',
+    userBubble: 'rgb(140, 26, 53)',
+    padiSurface: 'rgb(37, 29, 28)',
   },
   'premium-light': {
     body: 'rgb(43, 32, 32)',
-    userBubble: 'rgb(89, 9, 28)',
+    userBubble: 'rgb(91, 10, 29)',
     padiSurface: 'rgb(255, 251, 242)',
   },
   'premium-dark': {
-    body: 'rgb(251, 245, 233)',
-    userBubble: 'rgb(123, 20, 48)',
-    padiSurface: 'rgb(27, 21, 22)',
+    body: 'rgb(246, 237, 224)',
+    userBubble: 'rgb(91, 16, 37)',
+    padiSurface: 'rgb(31, 24, 25)',
   },
 };
 
@@ -168,6 +168,19 @@ async function counts(page) {
       page.on('pageerror', error => pageErrors.push(error.message));
 
       await page.route('**/v1/account/country', route => route.fulfill({ json: { country_code: 'NG' } }));
+      await page.route('**/v1/account/entitlement', route => route.fulfill({ json: { entitlement: combo.presentation } }));
+      await page.route('**/v1/memory', route => route.fulfill({ json: { enabled: true, revision: 0, items: [] } }));
+      const checkInPreferences = {
+        morning_enabled: false, morning_time: '08:00',
+        afternoon_enabled: false, afternoon_time: '13:00',
+        evening_enabled: false, evening_time: '20:00',
+        timezone: 'UTC', quiet_hours_enabled: false,
+        quiet_hours_start: '22:00', quiet_hours_end: '07:00',
+      };
+      await page.route('**/v1/check-ins/preferences', async route => {
+        if (route.request().method() === 'PATCH') Object.assign(checkInPreferences, route.request().postDataJSON());
+        return route.fulfill({ json: checkInPreferences });
+      });
       await page.route('**/v1/chat', async route => {
         const request = route.request().postDataJSON();
         if (request.greeting) {

@@ -2,7 +2,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { fonts, radius, spacing, useColors, useType } from '@/constants/theme';
+import { fonts, radius, spacing, useColors, useEntryColors, useType } from '@/constants/theme';
+import { usePreferences } from '@/hooks/use-preferences';
 import { useTranslation } from '@/hooks/use-translation';
 import { searchCountries } from '@/data/countries';
 import type { Country } from '@/types';
@@ -17,10 +18,24 @@ type Props = {
 /** Searchable country list. Used by onboarding and by Settings. */
 export function CountryPicker({ selectedCode, onSelect, searchPlaceholder, onboarding = false }: Props) {
   const theme = useColors();
-  const colors = onboarding ? { ...theme, card: '#FAF8F1', text: '#19352E', border: '#D7D9CD',
-    primary: '#765522', primarySoft: '#EFEDDF', muted: '#56655B' } : theme;
+  const entry = useEntryColors();
+  const { preferences } = usePreferences();
+  const colors = onboarding
+    ? {
+        card: entry.surface,
+        text: entry.text,
+        border: entry.border,
+        primary: entry.focus,
+        primarySoft: entry.surfaceMuted,
+        muted: entry.muted,
+        inputBackground: entry.inputBackground,
+        inputBorder: entry.inputBorder,
+      }
+    : { ...theme, inputBackground: theme.card, inputBorder: theme.border };
   const { t } = useTranslation();
   const type = useType();
+  const bodySize = onboarding ? 14 * preferences.textScale : type.body;
+  const smallSize = onboarding ? 12 * preferences.textScale : type.caption;
   const [query, setQuery] = useState('');
   const results = useMemo(() => {
     const matches = searchCountries(query);
@@ -32,9 +47,9 @@ export function CountryPicker({ selectedCode, onSelect, searchPlaceholder, onboa
       <View
         style={[
           styles.search,
-          { backgroundColor: onboarding ? '#fffdf7' : colors.card, borderColor: colors.border },
+          { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
         ]}>
-        {!onboarding && <Ionicons name="search" size={17} color={colors.muted} />}
+        <Ionicons name="search" size={17} color={colors.muted} />
         <TextInput
           value={query}
           onChangeText={setQuery}
@@ -42,7 +57,7 @@ export function CountryPicker({ selectedCode, onSelect, searchPlaceholder, onboa
           placeholderTextColor={colors.muted}
           accessibilityLabel={searchPlaceholder}
           autoCorrect={false}
-          style={[styles.searchInput, { color: colors.text, fontSize: type.body }]}
+          style={[styles.searchInput, { color: colors.text, fontSize: bodySize }]}
         />
         {query.length > 0 ? (
           <Pressable
@@ -56,13 +71,14 @@ export function CountryPicker({ selectedCode, onSelect, searchPlaceholder, onboa
       </View>
 
       <FlatList
+        style={styles.listView}
         data={results}
         keyExtractor={(item) => item.code}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.list, onboarding && { gap: 0 }]}
         ListEmptyComponent={
-          <Text style={[styles.empty, { color: colors.muted, fontSize: type.bodySmall }]}>
+          <Text style={[styles.empty, { color: colors.muted, fontSize: smallSize }]}>
             {t('country.noMatches')}
           </Text>
         }
@@ -85,12 +101,12 @@ export function CountryPicker({ selectedCode, onSelect, searchPlaceholder, onboa
               ]}>
               <Text style={styles.flag}>{item.flag}</Text>
               <View style={styles.rowText}>
-                <Text style={[styles.name, { color: colors.text, fontSize: type.body }]}>
+                <Text style={[styles.name, { color: colors.text, fontSize: bodySize }]}>
                   {item.name}
                 </Text>
-                {!onboarding && <Text style={[styles.dial, { color: colors.muted, fontSize: type.caption }]}>
+                <Text style={[styles.dial, { color: colors.muted, fontSize: smallSize }]}>
                   {item.dialCode}
-                </Text>}
+                </Text>
               </View>
               {selected ? (
                 <Ionicons name="checkmark-circle" size={21} color={colors.primary} />
@@ -104,7 +120,8 @@ export function CountryPicker({ selectedCode, onSelect, searchPlaceholder, onboa
 }
 
 const styles = StyleSheet.create({
-  wrap: { flex: 1, gap: spacing.md },
+  wrap: { flex: 1, minHeight: 0, gap: spacing.md },
+  listView: { flex: 1 },
   search: {
     flexDirection: 'row',
     alignItems: 'center',

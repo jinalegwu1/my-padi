@@ -5,19 +5,47 @@ const { create, act } = require('react-test-renderer');
 const { loadTS } = require('./helpers/load-ts.cjs');
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-async function fixture(send, platform = 'web') {
+async function fixture(send, platform = 'web', extraProps = {}) {
   const { Composer } = loadTS('src/components/chat/composer.tsx', {
     '@expo/vector-icons/Ionicons': 'icon',
+    'expo-linear-gradient': { LinearGradient: 'linear-gradient' },
     'react-native': { Platform: { OS: platform }, Pressable: 'button', TextInput: 'input', View: 'view', StyleSheet: { create: value => value, hairlineWidth: 1 } },
-    '@/constants/theme': { fonts: {}, radius: {}, shadow: { card: {} }, spacing: {}, useColors: () => ({}), useType: () => ({}) },
+    '@/hooks/use-preferences': { usePreferences: () => ({ preferences: { textScale: 1 } }) },
+    '@/constants/theme': {
+      fonts: {},
+      radius: {},
+      shadow: { card: {} },
+      spacing: {},
+      useColors: () => ({}),
+      useType: () => ({}),
+      useChatDesign: () => ({
+        premium: false,
+        composer: {
+          surface: '#fffdf8',
+          border: '#e8ddcc',
+          placeholder: '#8b7b70',
+          inputText: '#261f1f',
+          actionBackground: '#f5eddf',
+          actionBorder: '#e8ddcc',
+          actionIcon: '#59091c',
+          sendBackground: '#5c091a',
+          sendGradient: null,
+          sendBorder: '#5c091a',
+          sendIcon: '#fcfaf2',
+          sendDisabledBackground: '#f0dde2',
+          sendDisabledIcon: '#a89a90',
+        },
+      }),
+    },
   });
   let root;
-  const props = { onSend: send, placeholder: 'Message PADI', sendLabel: 'Send' };
+  const props = { onSend: send, placeholder: 'Message PADI', sendLabel: 'Send', ...extraProps };
   await act(async () => { root = create(React.createElement(Composer, props)); });
   return {
     get input() { return root.root.findByType('input'); },
     change: async text => act(async () => root.root.findByType('input').props.onChangeText(text)),
     disable: async () => act(async () => root.update(React.createElement(Composer, { ...props, disabled: true }))),
+    setClearDraft: async clearDraft => act(async () => root.update(React.createElement(Composer, { ...props, clearDraft }))),
     close: async () => act(async () => root.unmount()),
   };
 }
@@ -67,5 +95,18 @@ test('rejected sends keep the draft and native keyboard exposes the Send action'
     assert.equal(f.input.props.submitBehavior, 'submit');
     await act(async () => f.input.props.onSubmitEditing());
     assert.equal(f.input.props.value, 'Keep this message');
+  } finally { await f.close(); }
+});
+
+test('a successful retry clears only the matching failed draft', async () => {
+  const f = await fixture(async () => false);
+  try {
+    await f.change('Retry this message');
+    await f.setClearDraft({ text: 'Retry this message', token: 1 });
+    assert.equal(f.input.props.value, '');
+
+    await f.change('A brand new draft');
+    await f.setClearDraft({ text: 'Retry this message', token: 2 });
+    assert.equal(f.input.props.value, 'A brand new draft');
   } finally { await f.close(); }
 });

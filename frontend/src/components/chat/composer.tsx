@@ -1,32 +1,66 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, TextInput, View, type NativeSyntheticEvent, type TextInputKeyPressEventData } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import type { ComponentProps } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+  type TextStyle,
+  type NativeSyntheticEvent,
+  type TextInputKeyPressEventData,
+} from 'react-native';
 
-import { fonts, spacing, useColors, useType } from '@/constants/theme';
+import { fonts, useChatDesign, useColors } from '@/constants/theme';
+import { usePreferences } from '@/hooks/use-preferences';
+
+type LeadingAction = {
+  icon: ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  onPress: () => void;
+};
 
 type Props = {
   onSend: (text: string) => void | boolean | Promise<void | boolean>;
-  onOpenDeviceActions?: () => void;
+  leadingAction?: LeadingAction;
   placeholder: string;
   sendLabel: string;
   disabled?: boolean;
+  clearDraft?: { text: string; token: number } | null;
 };
 
-/** Text message composer with an optional device-actions shortcut. */
+/**
+ * Approved text-only composer. Attachments are only rendered when the
+ * conversation backend supports them, so no fake upload affordance is shown.
+ */
 export function Composer({
   onSend,
-  onOpenDeviceActions,
+  leadingAction,
   placeholder,
   sendLabel,
   disabled,
+  clearDraft,
 }: Props) {
+  const design = useChatDesign();
   const colors = useColors('chat');
-  const type = useType();
+  const { preferences } = usePreferences();
+  const scale = preferences.textScale ?? 1;
   const [text, setText] = useState('');
+  const [focused, setFocused] = useState(false);
   const draft = useRef('');
   const submitting = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const canSend = text.trim().length > 0 && !disabled && !isSubmitting;
+  const premium = design.premium;
+
+  useEffect(() => {
+    if (clearDraft && draft.current.trim() === clearDraft.text.trim()) {
+      draft.current = '';
+      setText('');
+    }
+  }, [clearDraft]);
 
   const changeText = (value: string) => {
     draft.current = value;
@@ -52,42 +86,85 @@ export function Composer({
   const handleKeyPress = (event: NativeSyntheticEvent<TextInputKeyPressEventData>) => {
     if (Platform.OS !== 'web') return;
     const key = event.nativeEvent as TextInputKeyPressEventData & {
-      shiftKey?: boolean; isComposing?: boolean; keyCode?: number; repeat?: boolean;
+      shiftKey?: boolean;
+      isComposing?: boolean;
+      keyCode?: number;
+      repeat?: boolean;
     };
     if (key.key !== 'Enter' || key.shiftKey || key.isComposing || key.keyCode === 229) return;
     event.preventDefault();
     if (!key.repeat) void handleSend();
   };
 
+  const sendContents = (
+    <>
+      <Ionicons
+        name="arrow-up"
+        size={20}
+        color={canSend ? design.composer.sendIcon : design.composer.sendDisabledIcon}
+      />
+    </>
+  );
+
   return (
-    <View
-      style={[
-        styles.wrap,
-        { backgroundColor: colors.background, borderTopColor: colors.border },
-      ]}>
+    <View style={styles.wrap}>
       <View
         style={[
           styles.field,
-          { backgroundColor: colors.card, borderColor: colors.border },
+          premium ? styles.premiumField : styles.standardField,
+          {
+            backgroundColor: design.composer.surface,
+            borderColor: focused ? colors.focus : design.composer.border,
+          },
         ]}>
+        {leadingAction ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={leadingAction.label}
+            onPress={leadingAction.onPress}
+            hitSlop={4}
+            style={({ pressed }) => [
+              styles.actionButton,
+              {
+                backgroundColor: design.composer.actionBackground,
+                borderColor: design.composer.actionBorder,
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}>
+            <Ionicons name={leadingAction.icon} size={19} color={design.composer.actionIcon} />
+          </Pressable>
+        ) : null}
+
         <TextInput
           value={text}
           onChangeText={changeText}
           placeholder={placeholder}
-          placeholderTextColor={colors.muted}
+          placeholderTextColor={design.composer.placeholder}
           accessibilityLabel={placeholder}
-          accessibilityHint={Platform.OS === 'web' ? 'Enter sends your message. Shift plus Enter starts a new line.' : undefined}
+          accessibilityHint={
+            Platform.OS === 'web'
+              ? 'Enter sends your message. Shift plus Enter starts a new line.'
+              : undefined
+          }
           multiline
           maxLength={2000}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           onKeyPress={handleKeyPress}
           onSubmitEditing={Platform.OS === 'web' ? undefined : handleSend}
           returnKeyType="send"
           submitBehavior={Platform.OS === 'web' ? undefined : 'submit'}
           style={[
             styles.input,
-            { color: colors.text, fontSize: type.body, fontFamily: fonts.regular },
+            Platform.OS === 'web' && ({ outlineStyle: 'none' } as unknown as TextStyle),
+            {
+              color: design.composer.inputText,
+              fontSize: 13.1 * scale,
+              lineHeight: 19.4 * scale,
+            },
           ]}
         />
+
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={sendLabel}
@@ -98,71 +175,83 @@ export function Composer({
           style={({ pressed }) => [
             styles.sendButton,
             {
-              backgroundColor: canSend ? colors.primary : colors.primarySoft,
-              opacity: pressed ? 0.8 : 1,
+              borderColor: canSend ? design.composer.sendBorder : design.composer.sendDisabledBackground,
+              opacity: pressed ? 0.82 : 1,
             },
           ]}>
-          <Ionicons name="arrow-up" size={20} color={canSend ? colors.onPrimary : colors.muted} />
+          {design.composer.sendGradient && canSend ? (
+            <LinearGradient
+              colors={design.composer.sendGradient as unknown as readonly [string, string]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.sendFill}>
+              {sendContents}
+            </LinearGradient>
+          ) : (
+            <View
+              style={[
+                styles.sendFill,
+                {
+                  backgroundColor: canSend
+                    ? design.composer.sendBackground
+                    : design.composer.sendDisabledBackground,
+                },
+              ]}>
+              {sendContents}
+            </View>
+          )}
         </Pressable>
       </View>
-
-      {onOpenDeviceActions ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open device actions"
-          accessibilityHint="Prepare a call, message, email, music search, or video search"
-          onPress={onOpenDeviceActions}
-          style={({ pressed }) => [
-            styles.deviceButton,
-            { backgroundColor: colors.card, borderColor: colors.border, opacity: pressed ? 0.8 : 1 },
-          ]}>
-          <Ionicons name="apps-outline" size={20} color={colors.primary} />
-        </Pressable>
-      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.base,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.sm,
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 10,
   },
   field: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: spacing.sm,
-    borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingStart: spacing.base,
-    paddingEnd: spacing.xs,
-    paddingVertical: spacing.xs,
-    minHeight: 50,
+    gap: 10,
+    minHeight: 64,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+  },
+  standardField: { borderRadius: 22 },
+  premiumField: { borderRadius: 24 },
+  actionButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 3,
   },
   input: {
     flex: 1,
+    minHeight: 42,
     maxHeight: 120,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.sm,
+    paddingTop: 10,
+    paddingBottom: 10,
+    paddingHorizontal: 2,
+    fontFamily: fonts.regular,
+    textAlignVertical: 'center',
   },
   sendButton: {
     width: 42,
     height: 42,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 2,
-  },
-  deviceButton: {
-    width: 42,
-    height: 42,
     borderRadius: 21,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
+    overflow: 'hidden',
+    marginBottom: 1,
+  },
+  sendFill: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -19,6 +19,9 @@ const (
 	minPasswordRunes = 6
 	maxPasswordBytes = 72
 	passwordHashCost = 12
+
+	EntitlementStandard = "standard"
+	EntitlementPremium  = "premium"
 )
 
 var (
@@ -36,6 +39,7 @@ type User struct {
 	ID          string `json:"id"`
 	FullName    string `json:"full_name"`
 	CountryCode string `json:"country_code,omitempty"`
+	Entitlement string `json:"entitlement"`
 	PhoneNumber string `json:"-"`
 }
 
@@ -108,6 +112,7 @@ func (service *Service) Register(ctx context.Context, profile Profile, password,
 	if err != nil {
 		return Session{}, err
 	}
+	user.Entitlement = normalizeEntitlement(user.Entitlement)
 	session.User = user
 	return session, nil
 }
@@ -140,6 +145,7 @@ func (service *Service) Login(ctx context.Context, phoneNumber, password, source
 	if err := service.store.CreatePasswordSession(ctx, record, passwordHash); err != nil {
 		return Session{}, err
 	}
+	user.Entitlement = normalizeEntitlement(user.Entitlement)
 	session.User = user
 	return session, nil
 }
@@ -205,7 +211,19 @@ func (service *Service) Authenticate(ctx context.Context, token string) (User, e
 	if hash == nil {
 		return User{}, ErrUnauthenticated
 	}
-	return service.store.ResolveSession(ctx, hash, service.now().UTC())
+	user, err := service.store.ResolveSession(ctx, hash, service.now().UTC())
+	if err != nil {
+		return User{}, err
+	}
+	user.Entitlement = normalizeEntitlement(user.Entitlement)
+	return user, nil
+}
+
+func normalizeEntitlement(value string) string {
+	if value == EntitlementPremium {
+		return EntitlementPremium
+	}
+	return EntitlementStandard
 }
 
 func (service *Service) Logout(ctx context.Context, token string) error {

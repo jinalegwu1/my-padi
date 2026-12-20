@@ -64,7 +64,7 @@ func (store *memoryAuthStore) CreatePasswordAccount(
 	if _, exists := store.accounts[profile.PhoneNumber]; exists {
 		return User{}, ErrAccountExists
 	}
-	user := User{ID: session.UserID, FullName: profile.FullName, PhoneNumber: profile.PhoneNumber}
+	user := User{ID: session.UserID, FullName: profile.FullName, Entitlement: EntitlementStandard, PhoneNumber: profile.PhoneNumber}
 	store.accounts[profile.PhoneNumber] = memoryAccount{user: user, passwordHash: append([]byte(nil), passwordHash...), dateOfBirth: profile.DateOfBirth}
 	store.sessions[string(session.TokenHash)] = user
 	return user, nil

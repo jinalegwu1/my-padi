@@ -37,6 +37,20 @@ test('an older on-device selection seeds only a missing country, and a fresh log
   const second=setup(t,{onboarded:true,countryCode:'NG'});
   await second.sync({freshLogin:true});assert.equal(second.calls[0].method,'GET');assert.equal(second.prefs().countryCode,null);
 });
+test('a returning sign-in treats the server country as authoritative',async t=>{
+  const f=setup(t,{onboarded:true,countryCode:'NG',countryOwner:'A',countrySyncPending:false},{A:'KE'});
+  assert.equal(await f.sync({freshLogin:true}),'KE');
+  assert.equal(f.calls[0].method,'GET');
+  assert.equal(f.prefs().countryCode,'KE');
+  assert.equal(f.countries.A,'KE');
+});
+test('a country chosen before signing in seeds an existing account only when it has no country',async t=>{
+  const f=setup(t,{countryCode:'GH',countrySyncPending:true},{A:'KE'});
+  assert.equal(await f.sync({freshLogin:true}),'KE');
+  assert.equal(f.calls[0].method,'PATCH');
+  assert.equal(f.calls[0].body.only_if_missing,true);
+  assert.equal(f.countries.A,'KE');
+});
 test('a failed upload stays with its owner until a successful retry',async t=>{
   const f=setup(t,{countryCode:'NG',countrySyncPending:true});
   f.fetch.mock.mockImplementationOnce(async()=>{throw Error('offline');});

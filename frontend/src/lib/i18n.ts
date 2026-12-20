@@ -458,6 +458,7 @@ const fr: Partial<Record<TranslationKey, string>> = {
 const DICTIONARIES: Record<string, Partial<Record<TranslationKey, string>>> = {
   en,
   'en-GB': en,
+  'en-US': en,
   'en-NG': en,
   'pcm-NG': pcm,
   'fr-FR': fr,

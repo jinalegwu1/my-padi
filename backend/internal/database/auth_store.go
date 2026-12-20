@@ -24,9 +24,9 @@ func NewAuthStore(ctx context.Context, db *sql.DB) (*AuthStore, error) {
 	var schemaReady bool
 	if err := db.QueryRowContext(ctx, `
 		SELECT (
-			SELECT count(*) = 2 FROM information_schema.columns
+			SELECT count(*) = 3 FROM information_schema.columns
 			WHERE table_schema = 'public' AND table_name = 'users'
-			AND column_name IN ('country_code', 'password_hash')
+			AND column_name IN ('country_code', 'password_hash', 'entitlement')
 		)
 		   AND to_regclass('public.sessions') IS NOT NULL
 		   AND to_regclass('public.auth_password_attempts') IS NOT NULL
@@ -116,11 +116,12 @@ func (store *AuthStore) CreatePasswordAccount(
 	}
 	defer tx.Rollback()
 
-	user := auth.User{ID: session.UserID, FullName: profile.FullName, PhoneNumber: profile.PhoneNumber}
-	if _, err := tx.ExecContext(ctx, `
+	user := auth.User{ID: session.UserID, FullName: profile.FullName, Entitlement: auth.EntitlementStandard, PhoneNumber: profile.PhoneNumber}
+	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO users (id, full_name, date_of_birth, phone_number, password_hash)
 		VALUES ($1, $2, $3::date, $4, $5)
-	`, user.ID, profile.FullName, profile.DateOfBirth, profile.PhoneNumber, passwordHash); err != nil {
+		RETURNING entitlement
+	`, user.ID, profile.FullName, profile.DateOfBirth, profile.PhoneNumber, passwordHash).Scan(&user.Entitlement); err != nil {
 		var postgresError *pgconn.PgError
 		if errors.As(err, &postgresError) && postgresError.Code == "23505" {
 			return auth.User{}, auth.ErrAccountExists
@@ -143,9 +144,9 @@ func (store *AuthStore) PasswordCredential(ctx context.Context, phoneNumber stri
 	var user auth.User
 	var passwordHash []byte
 	err := store.db.QueryRowContext(ctx, `
-		SELECT id, full_name, COALESCE(country_code, ''), phone_number, password_hash
+		SELECT id, full_name, COALESCE(country_code, ''), entitlement, phone_number, password_hash
 		FROM users WHERE phone_number = $1
-	`, phoneNumber).Scan(&user.ID, &user.FullName, &user.CountryCode, &user.PhoneNumber, &passwordHash)
+	`, phoneNumber).Scan(&user.ID, &user.FullName, &user.CountryCode, &user.Entitlement, &user.PhoneNumber, &passwordHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.User{}, nil, auth.ErrInvalidCredentials
 	}
@@ -207,13 +208,13 @@ func (store *AuthStore) UpdatePassword(ctx context.Context, userID string, expec
 func (store *AuthStore) ResolveSession(ctx context.Context, tokenHash []byte, now time.Time) (auth.User, error) {
 	var user auth.User
 	if err := store.db.QueryRowContext(ctx, `
-		SELECT users.id, users.full_name, COALESCE(users.country_code, ''), users.phone_number
+		SELECT users.id, users.full_name, COALESCE(users.country_code, ''), users.entitlement, users.phone_number
 		FROM sessions
 		JOIN users ON users.id = sessions.user_id
 		WHERE sessions.token_hash = $1
 		  AND sessions.expires_at > $2
 		  AND sessions.revoked_at IS NULL
-	`, tokenHash, now).Scan(&user.ID, &user.FullName, &user.CountryCode, &user.PhoneNumber); errors.Is(err, sql.ErrNoRows) {
+	`, tokenHash, now).Scan(&user.ID, &user.FullName, &user.CountryCode, &user.Entitlement, &user.PhoneNumber); errors.Is(err, sql.ErrNoRows) {
 		return auth.User{}, auth.ErrUnauthenticated
 	} else if err != nil {
 		return auth.User{}, fmt.Errorf("resolve user session: %w", err)

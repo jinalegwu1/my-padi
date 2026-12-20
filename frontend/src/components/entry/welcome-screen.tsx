@@ -1,73 +1,126 @@
-import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
-import { EntryButton, EntryPage } from '@/components/entry/entry-layout';
-import { brand, fonts, useType } from '@/constants/theme';
-import { useTranslation } from '@/hooks/use-translation';
+import { EntryButton, EntryScreen, useEntryScale } from '@/components/entry/entry-layout';
+import { RadialGlow } from '@/components/chat/radial-glow';
+import { PadiLogo } from '@/components/padi-logo';
+import { fonts, useEntryColors } from '@/constants/theme';
 
-const features = [
-  ['welcome.gist', 'welcome.gist.detail'],
-  ['welcome.checkIns', 'welcome.checkIns.detail'],
-  ['welcome.history', 'welcome.history.detail'],
-] as const;
+function WelcomeHeader() {
+  const colors = useEntryColors();
+  const scale = useEntryScale();
+  return (
+    <View style={styles.header}>
+      <Text
+        style={[
+          styles.culturalIdentity,
+          { color: colors.brandText, fontSize: 10 * scale, lineHeight: 14 * scale },
+        ]}>
+        IDOMA  •  NIGERIA
+      </Text>
+      <Text
+        accessible={false}
+        style={[
+          styles.menuMark,
+          { color: colors.accent, fontSize: 18 * scale, lineHeight: 20 * scale },
+        ]}>
+        ✦
+      </Text>
+    </View>
+  );
+}
 
 export default function WelcomeScreen() {
   const router = useRouter();
+  const colors = useEntryColors();
   const { width } = useWindowDimensions();
-  const { t } = useTranslation();
-  const type = useType();
-  const small = width <= 700;
-  const titleSize = (small ? Math.max(42.4, Math.min(69.6, width * 0.095))
-    : Math.max(54.4, Math.min(100.8, width * 0.068))) * type.body / 16;
-  const arch = {
-    borderTopLeftRadius: '48%', borderTopRightRadius: '48%',
-    borderBottomLeftRadius: 5, borderBottomRightRadius: 5,
-  } as const;
+  const compact = width < 360;
+  const scale = useEntryScale() * (compact ? 0.88 : 1);
+  const frameWidth = width >= 700 ? 390 : width;
+  const emblemSize = compact ? 176 : 224;
+  const haloSize = 240;
+  const haloLeft = (frameWidth - 56 - haloSize) / 2;
 
   return (
-    <EntryPage>
-      <View style={[styles.hero, {
-        gap: small ? 16 : Math.min(83, width * 0.06),
-        paddingTop: small ? 40 : Math.min(77, width * 0.05),
-        paddingBottom: small ? 32 : Math.min(77, width * 0.05),
-      }]}>
-        <View style={{ flex: small ? 1.15 : 1.1, minWidth: 0, gap: small ? 21 : 32 }}>
-          <Text accessibilityRole="header" style={[styles.heading, {
-            fontSize: titleSize, lineHeight: titleSize * 0.99, letterSpacing: -titleSize * 0.055,
-          }]}>{t('welcome.companion')}</Text>
-          <EntryButton welcome title={t('welcome.start')} onPress={() => router.push('/onboarding/country')} />
-        </View>
-        {width > 355 && (
-          <View style={{ flex: small ? 0.85 : 0.9, alignItems: 'center' }}>
-            <View style={[styles.frame, arch, { padding: small ? 4 : 8, aspectRatio: small ? 1 / 1.28 : 1 / 0.92 }]}>
-              <Image source={require('../../../assets/images/onboarding/ada.jpg')}
-                accessible accessibilityLabel="PADI in a patterned headwrap"
-                contentFit="cover" contentPosition={{ top: '42%' }} style={[styles.portrait, arch]} />
-            </View>
-          </View>
-        )}
+    <EntryScreen header={<WelcomeHeader />} contentStyle={styles.content}>
+      <View style={[styles.emblemWrap, { height: emblemSize }]}>
+        <RadialGlow
+          color={colors.halo}
+          opacity={colors.haloOpacity}
+          size={haloSize}
+          style={{ left: haloLeft, top: -8 }}
+        />
+        <PadiLogo size={emblemSize} accessible />
       </View>
-      <View style={[styles.features, !small && { flexDirection: 'row', gap: Math.min(48, width * 0.03) }]}>
-        {features.map(([title, detail]) => (
-          <View key={title} style={[styles.feature, !small && { flex: 1, paddingVertical: 16 }]}>
-            <Text accessibilityRole="header" style={[styles.featureTitle, { fontSize: type.title }]}>{t(title)}</Text>
-            <Text style={[styles.description, { fontSize: type.body * 0.95, lineHeight: type.body * 1.47 },
-              !small && { maxWidth: 266 }]}>{t(detail)}</Text>
-          </View>
-        ))}
+
+      <View style={styles.copy}>
+        <Text style={[styles.eyebrow, { color: colors.brandText, fontSize: 10 * scale }]}>
+          YOUR PERSONAL DIGITAL BEST FRIEND
+        </Text>
+        <Text
+          accessibilityRole="header"
+          style={[
+            styles.headline,
+            {
+              color: colors.text,
+              fontSize: 34 * scale,
+              lineHeight: 41 * scale,
+            },
+          ]}>
+          A good friend,{'\n'}right in your corner.
+        </Text>
+        <Text
+          style={[
+            styles.description,
+            {
+              color: colors.textSecondary,
+              fontSize: 15 * scale,
+              lineHeight: 22 * scale,
+            },
+          ]}>
+          Chat, learn, laugh and figure things out —{'\n'}with PADI by your side.
+        </Text>
       </View>
-    </EntryPage>
+
+      <View style={styles.spacer} />
+
+      <View style={styles.actions}>
+        <EntryButton
+          title="Get started"
+          onPress={() => router.push('/onboarding/country')}
+          style={styles.primaryButton}
+        />
+        <EntryButton
+          title="I already have an account"
+          variant="secondary"
+          onPress={() => router.push({ pathname: '/auth', params: { mode: 'login' } })}
+          style={styles.secondaryButton}
+        />
+      </View>
+    </EntryScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  hero: { flexDirection: 'row', alignItems: 'center' },
-  heading: { fontFamily: fonts.heading, color: brand.cream },
-  frame: { width: '100%', maxWidth: 368, borderColor: '#a9905b', borderWidth: 1, backgroundColor: '#2a4638' },
-  portrait: { width: '100%', height: '100%', overflow: 'hidden' },
-  features: { paddingBottom: 24 },
-  feature: { borderTopWidth: 1, borderColor: '#577567', paddingVertical: 14, gap: 6 },
-  featureTitle: { fontFamily: fonts.heading, color: brand.gold },
-  description: { fontFamily: fonts.regular, color: brand.mist },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 28,
+    paddingTop: 24,
+    paddingBottom: 33,
+    height: 77,
+  },
+  culturalIdentity: { fontFamily: fonts.bold, letterSpacing: 1.2 },
+  menuMark: { fontFamily: fonts.bold, width: 20, textAlign: 'center' },
+  content: { paddingTop: 0 },
+  emblemWrap: { alignItems: 'center', justifyContent: 'center' },
+  copy: { alignItems: 'center', marginTop: 12 },
+  eyebrow: { fontFamily: fonts.bold, letterSpacing: 1.4, textAlign: 'center' },
+  headline: { fontFamily: fonts.bold, textAlign: 'center', marginTop: 13 },
+  description: { fontFamily: fonts.regular, textAlign: 'center', marginTop: 24 },
+  spacer: { flex: 1, minHeight: 14 },
+  actions: { gap: 14, marginBottom: 56 },
+  primaryButton: { height: 58, borderRadius: 18 },
+  secondaryButton: { height: 54, borderRadius: 18 },
 });

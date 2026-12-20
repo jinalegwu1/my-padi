@@ -1,6 +1,8 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
+import type { ResponsePresentation } from '@/types';
+
 const SESSION_KEY = 'padi.auth.session.v1';
 const listeners = new Set<() => void>();
 
@@ -17,7 +19,7 @@ function notifySession(): void {
 export type AppSession = {
   token: string;
   expires_at: string;
-  user: { id: string; full_name: string };
+  user: { id: string; full_name: string; entitlement?: ResponsePresentation };
 };
 
 function isSession(value: unknown): value is AppSession {
@@ -29,7 +31,10 @@ function isSession(value: unknown): value is AppSession {
     Date.parse(session.expires_at) > Date.now() &&
     !!session.user &&
     typeof session.user.id === 'string' &&
-    typeof session.user.full_name === 'string'
+    typeof session.user.full_name === 'string' &&
+    (session.user.entitlement === undefined ||
+      session.user.entitlement === 'standard' ||
+      session.user.entitlement === 'premium')
   );
 }
 

@@ -1,5 +1,5 @@
 import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -11,38 +11,62 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PadiAvatar } from '@/components/padi-avatar';
-import { ChatHeader } from '@/components/chat/chat-header';
-import { ChatLocation } from '@/components/chat/chat-location';
+import { PadiLogo } from '@/components/padi-logo';
+import { AppHeader } from '@/components/chat/app-header';
+import { BottomNav } from '@/components/chat/bottom-nav';
+import { ChatBackground } from '@/components/chat/chat-background';
 import { ChatSidebar } from '@/components/chat/chat-sidebar';
 import { Composer } from '@/components/chat/composer';
 import { MessageBubble } from '@/components/chat/message-bubble';
 import { EmptyState } from '@/components/ui/empty-state';
-import { fonts, spacing, useColors, useType } from '@/constants/theme';
+import { fonts, spacing, useChatDesign, useColors, useType } from '@/constants/theme';
 import { useChat } from '@/hooks/use-chat';
 import { usePreferences } from '@/hooks/use-preferences';
+import { useSignOut } from '@/hooks/use-sign-out';
 import { useTranslation } from '@/hooks/use-translation';
-import { revokeSession } from '@/lib/api';
-import { hasBackend } from '@/lib/config';
-import { visibleChatMessages } from '@/lib/chat-context';
-import { unregisterCurrentPushDevice } from '@/lib/push-notifications';
 import { syncAccountCountry } from '@/lib/account-country';
-import { clearSession, readSession, type AppSession } from '@/lib/session';
+import { visibleChatMessages } from '@/lib/chat-context';
+import { hasBackend } from '@/lib/config';
+import { formatClock } from '@/lib/date';
+import { readSession, type AppSession } from '@/lib/session';
 import type { Message, ResponseRating } from '@/types';
 
+const NAV_HEIGHT = 84;
+const COLUMN_WIDTH = 430;
+
 /**
- * The main conversation screen — the centre of the application.
+ * The main conversation screen — the heart of PADI. Standard and Premium share
+ * the same calm structure and diverge in the approved header, bubble, composer
+ * and navigation treatments.
  */
 export default function ConversationScreen() {
   const router = useRouter();
   const focused = useIsFocused();
   const colors = useColors('chat');
+  const design = useChatDesign();
   const type = useType();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const { t } = useTranslation();
   const { preferences } = usePreferences();
-  const { messages, status, isThinking, sendError, sendWithResponse, greet, rateResponse, conversationID, historyFor, selectConversation, newChat } = useChat();
+  const signOut = useSignOut();
+  const {
+    messages,
+    status,
+    isThinking,
+    sendError,
+    sendWithResponse,
+    greet,
+    rateResponse,
+    retryMessage,
+    conversationID,
+    historyFor,
+    selectConversation,
+    newChat,
+  } = useChat();
+
   const listRef = useRef<FlatList<Message>>(null);
   const [session, setSession] = useState<AppSession | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
@@ -50,48 +74,68 @@ export default function ConversationScreen() {
   const [signOutNotice, setSignOutNotice] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackSavingID, setFeedbackSavingID] = useState<string | null>(null);
-  const { width } = useWindowDimensions();
-  const wide = width > 850;
-  const [sidebarOpen, setSidebarOpen] = useState(wide);
-  useEffect(() => setSidebarOpen(wide), [wide, session?.user.id]);
+  const [retryingID, setRetryingID] = useState<string | null>(null);
+  const [retriedDraft, setRetriedDraft] = useState<{ text: string; token: number } | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const greetingAttempt = useRef<string | null>(null);
+
   useFocusEffect(
     useCallback(() => {
-    let active = true;
-    setSessionLoading(true);
-    readSession()
-      .then(async (current) => {
-        let countryError: string | null = null;
-        if (current) {
-          try {
-            await syncAccountCountry(current, false, true);
-          } catch {
-            countryError = 'Your country preference could not sync yet. PADI will retry later.';
+      let active = true;
+      setSessionLoading(true);
+      readSession()
+        .then(async (current) => {
+          let countryError: string | null = null;
+          if (current) {
+            try {
+              await syncAccountCountry(current, false, true);
+            } catch {
+              countryError = 'Your country preference could not sync yet. PADI will retry later.';
+            }
           }
-        }
-        if (active) {
-          setSession(current);
-          setSessionError(countryError);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setSession(null);
-          setSessionError('Session storage could not be read. Please reopen the app or sign in again.');
-        }
-      })
-      .finally(() => {
-        if (active) setSessionLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-      }, []),
+          if (active) {
+            setSession(current);
+            setSessionError(countryError);
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setSession(null);
+            setSessionError('Session storage could not be read. Please reopen the app or sign in again.');
+          }
+        })
+        .finally(() => {
+          if (active) setSessionLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
+
+  useEffect(() => {
+    setSidebarOpen(false);
+    setFeedbackError(null);
+    setRetryingID(null);
+    setRetriedDraft(null);
+  }, [session?.user.id]);
+
+  useEffect(() => {
+    setFeedbackError(null);
+    setRetryingID(null);
+    setRetriedDraft(null);
+  }, [conversationID]);
+
+  const visibleMessages = useMemo(
+    () => (session ? visibleChatMessages(messages, session.user.id) : []),
+    [messages, session],
   );
 
   const scrollToEnd = useCallback(() => {
-    requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
-  }, []);
+    requestAnimationFrame(() => {
+      listRef.current?.scrollToEnd({ animated: !preferences.reduceMotion });
+    });
+  }, [preferences.reduceMotion]);
 
   const handleSend = useCallback(
     async (text: string): Promise<boolean> => {
@@ -100,156 +144,308 @@ export default function ConversationScreen() {
         setSession(null);
         router.push('/auth');
       }
-      if (result.status === 'sent') {
-        scrollToEnd();
-      }
+      if (result.status === 'sent') scrollToEnd();
       return result.status === 'sent';
     },
     [router, scrollToEnd, sendWithResponse, session?.user.id],
   );
 
-  const handleFeedback = useCallback(async (messageID: string, rating: ResponseRating) => {
-    setFeedbackError(null);
-    setFeedbackSavingID(messageID);
-    try {
-      await rateResponse(messageID, rating);
-    } catch (error) {
-      setFeedbackError(error instanceof Error ? error.message : 'PADI could not save your feedback. Please try again.');
-    } finally {
-      setFeedbackSavingID(current => current === messageID ? null : current);
-    }
-  }, [rateResponse]);
+  const handleRetry = useCallback(
+    async (messageID: string) => {
+      if (!session || retryingID) return;
+      const failed = messages.find((message) => message.id === messageID);
+      let retryText = failed?.role === 'user' ? failed.text : '';
+      if (!retryText && failed?.role === 'padi') {
+        const index = messages.findIndex((message) => message.id === messageID);
+        for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+          const candidate = messages[cursor];
+          if (candidate.role === 'user' && candidate.conversationID === failed.conversationID) {
+            retryText = candidate.text;
+            break;
+          }
+        }
+      }
+      setFeedbackError(null);
+      setRetryingID(messageID);
+      try {
+        const result = await retryMessage(messageID, session.user.id);
+        if (result.status === 'unauthorized') {
+          setSession(null);
+          router.push('/auth');
+        }
+        if (result.status === 'sent') {
+          scrollToEnd();
+          if (retryText) setRetriedDraft({ text: retryText, token: Date.now() });
+        }
+      } finally {
+        setRetryingID((current) => (current === messageID ? null : current));
+      }
+    },
+    [messages, retryMessage, retryingID, router, scrollToEnd, session],
+  );
+
+  const handleFeedback = useCallback(
+    async (messageID: string, rating: ResponseRating) => {
+      setFeedbackError(null);
+      setFeedbackSavingID(messageID);
+      try {
+        await rateResponse(messageID, rating);
+      } catch (error) {
+        setFeedbackError(
+          error instanceof Error ? error.message : 'PADI could not save your feedback. Please try again.',
+        );
+      } finally {
+        setFeedbackSavingID((current) => (current === messageID ? null : current));
+      }
+    },
+    [rateResponse],
+  );
 
   const handleSignOut = useCallback(async () => {
-    const current = session;
-    let revokeFailed = false;
-    let pushUnregisterFailed = false;
-    if (current) {
-      try {
-        await unregisterCurrentPushDevice(current.token);
-      } catch {
-        pushUnregisterFailed = true;
-      }
-    }
-    try {
-      await clearSession();
-    } catch {
-      setSessionError('The saved session could not be cleared. Restart the app before signing in again.');
+    const result = await signOut(session);
+    if (!result.ok) {
+      setSessionError(result.error ?? 'The saved session could not be cleared.');
       setSession(null);
       return;
     }
     setSession(null);
-    if (current) {
-      try {
-        await revokeSession(current.token);
-      } catch {
-        revokeFailed = true;
-      }
-    }
-    if (revokeFailed || pushUnregisterFailed) {
-      const notices = [
-        pushUnregisterFailed ? 'Push notifications could not be disabled on the server.' : '',
-        revokeFailed ? 'The server could not confirm session revocation; the session will expire automatically.' : '',
-      ].filter(Boolean);
-      setSignOutNotice(`You are signed out on this device. ${notices.join(' ')}`);
-    }
-  }, [session]);
+    setSignOutNotice(result.notice);
+  }, [session, signOut]);
 
   useEffect(() => {
-    if (!session) { greetingAttempt.current = null; return; }
+    if (!session) {
+      greetingAttempt.current = null;
+      return;
+    }
     if (!focused) return;
-    const checkIn = session.user.id + '/' + conversationID;
+    const checkIn = `${session.user.id}/${conversationID}`;
     if (status !== 'ready' || isThinking || greetingAttempt.current === checkIn) return;
     const history = visibleChatMessages(messages, session.user.id);
-    if (history.some(message => message.backendUserID === session.user.id || message.role === 'user')) return;
+    if (history.some((message) => message.backendUserID === session.user.id || message.role === 'user')) return;
     greetingAttempt.current = checkIn;
     void greet(session.user.id, preferences.languageCode);
   }, [status, session, messages, conversationID, isThinking, greet, preferences.languageCode, focused]);
 
-  if (status === 'loading') {
-    return (
-      <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]}>
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.primary} />
-          <Text style={[styles.loadingText, { color: colors.muted, fontSize: type.bodySmall }]}>
-            {t('common.loading')}
-          </Text>
+  const premium = design.premium;
+  const headerTitle = premium ? 'PADI PREMIUM' : 'PADI';
+  const headerSubtitle = premium
+    ? 'Your private digital confidant'
+    : 'Your personal digital best friend';
+
+  const renderShell = (content: ReactNode, menuEnabled = false) => (
+    <View style={[styles.root, { backgroundColor: design.background }]}>
+      <ChatBackground />
+      <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+        <View style={[styles.column, { maxWidth: COLUMN_WIDTH }]}>
+          <AppHeader
+            title={headerTitle}
+            subtitle={headerSubtitle}
+            rightAction={menuEnabled ? 'menu' : 'none'}
+            rightAccessibilityLabel="Open PADI menu"
+            rightExpanded={sidebarOpen}
+            onRightPress={() => setSidebarOpen(true)}
+          />
+          {content}
         </View>
       </SafeAreaView>
+      <BottomNav />
+    </View>
+  );
+
+  if (status === 'loading') {
+    return renderShell(
+      <View style={styles.center}>
+        <ActivityIndicator color={colors.primary} />
+        <Text style={[styles.loadingText, { color: colors.muted, fontSize: type.bodySmall }]}>
+          {t('common.loading')}
+        </Text>
+      </View>,
     );
   }
 
   if (status === 'error') {
-    return (
-      <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]}>
-        <EmptyState
-          icon="cloud-offline-outline"
-          title={t('common.error')}
-          message="Your conversation could not be read from this phone."
-          actionTitle={t('common.retry')}
-          onAction={() => router.replace('/(tabs)/chat')}
-        />
-      </SafeAreaView>
+    return renderShell(
+      <EmptyState
+        icon="cloud-offline-outline"
+        title={t('common.error')}
+        message="Your conversation could not be read from this phone."
+        actionTitle={t('common.retry')}
+        onAction={() => router.replace('/(tabs)/chat')}
+      />,
     );
   }
 
   if (sessionLoading) {
-    return (
-      <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]}>
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.primary} />
-        </View>
-      </SafeAreaView>
+    return renderShell(
+      <View style={styles.center}>
+        <ActivityIndicator color={colors.primary} />
+      </View>,
     );
   }
 
   if (!session) {
-    return (
-      <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]}>
-        <ChatHeader />
-        <ChatLocation />
-        <View style={styles.gate}>
-          <PadiAvatar size={64} framed />
-          <Text accessibilityRole="header" style={[styles.gateTitle, { color: colors.text, fontSize: type.title * 1.5 }]}>Sign in to chat with PADI</Text>
-          <Text style={[styles.gateMessage, { color: colors.muted, fontSize: type.body }]}>
-            {sessionError ?? signOutNotice ?? (hasBackend
+    return renderShell(
+      <View style={styles.gate}>
+        <PadiLogo size={86} />
+        <Text
+          accessibilityRole="header"
+          style={[styles.gateTitle, { color: colors.text, fontSize: type.title * 1.25 }]}>
+          Sign in to chat with PADI
+        </Text>
+        <Text style={[styles.gateMessage, { color: colors.muted, fontSize: type.body }]}>
+          {sessionError ??
+            signOutNotice ??
+            (hasBackend
               ? 'Create an account or sign in with your phone number and password.'
               : 'Set EXPO_PUBLIC_API_URL to connect this app to the backend, then sign in.')}
-          </Text>
-          <Pressable accessibilityRole="button" onPress={() => router.push('/auth')} style={[styles.gateButton, { backgroundColor: colors.primary }]}>
-            <Text style={{ fontFamily: fonts.semibold, color: colors.onPrimary }}>Continue to sign in</Text>
-          </Pressable>
-        </View>
-      </SafeAreaView>
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push('/auth')}
+          style={({ pressed }) => [
+            styles.gateButton,
+            { backgroundColor: colors.primary, opacity: pressed ? 0.82 : 1 },
+          ]}>
+          <Text style={{ fontFamily: fonts.semibold, color: colors.onPrimary }}>Continue to sign in</Text>
+        </Pressable>
+      </View>,
     );
   }
 
-  const sidebar = <ChatSidebar
-        visible={sidebarOpen}
-        wide={wide}
-        displayName={session.user.full_name || preferences.displayName}
-        onClose={() => setSidebarOpen(false)}
-        history={sidebarOpen ? historyFor(session.user.id) : []}
-        selectedID={conversationID}
-        onOpenChat={id => { setFeedbackError(null); selectConversation(id); setSidebarOpen(wide); }}
-        onNewChat={() => { setFeedbackError(null); newChat(); setSidebarOpen(wide); }}
-        onSettings={() => { setSidebarOpen(false); router.push('/(tabs)/settings'); }}
-        onMemory={() => { setSidebarOpen(false); router.push('/memory'); }}
-        onDeviceActions={() => { setSidebarOpen(false); router.push('/device-actions'); }}
-        onReminders={() => { setSidebarOpen(false); router.push('/(tabs)/reminders'); }}
-        onWeather={() => { setSidebarOpen(false); router.push('/weather'); }}
-        onSignOut={() => { setSidebarOpen(false); void handleSignOut(); }}
-      />;
+  const conversations = historyFor(session.user.id);
+  const activeConversation = conversations.find((item) => item.id === conversationID);
+  const firstUserText = visibleMessages.find((message) => message.role === 'user')?.text;
+  const rawTitle = (activeConversation?.title || firstUserText || 'New conversation').replace(/\s+/g, ' ').trim();
+  const shortTitle = rawTitle.length > 34 ? `${rawTitle.slice(0, 33).trimEnd()}…` : rawTitle;
+  const identitySuffix = premium
+    ? ' · Private'
+    : activeConversation
+      ? ` · ${formatClock(activeConversation.updatedAt)}`
+      : '';
+  const identityLabel = `${shortTitle}${identitySuffix}`.toUpperCase();
+
+  const hasInlineFailure = visibleMessages.some(
+    (message) => (message.failed || message.partial) && message.error,
+  );
+  const bannerError = feedbackError ?? (hasInlineFailure ? null : sendError);
+  const navSpace = NAV_HEIGHT + insets.bottom;
+
+  const emptyState = (
+    <View style={styles.emptyState}>
+      <PadiLogo size={74} opacity={0.92} />
+      <Text
+        accessibilityRole="header"
+        style={[styles.emptyTitle, { color: design.empty.title, fontSize: 18 * preferences.textScale }]}>
+        {premium ? 'What shall we explore?' : 'How can I help today?'}
+      </Text>
+      <Text
+        style={[
+          styles.emptyText,
+          {
+            color: design.empty.text,
+            fontSize: 12.2 * preferences.textScale,
+            lineHeight: 19 * preferences.textScale,
+          },
+        ]}>
+        {premium
+          ? 'Your private space for thoughtful conversation, clarity and a little gold-standard care.'
+          : 'Ask anything, think out loud, or pick up where we left off.'}
+      </Text>
+    </View>
+  );
+
+  const sidebar = (
+    <ChatSidebar
+      visible={sidebarOpen}
+      wide={width > 850}
+      displayName={session.user.full_name || preferences.displayName}
+      onClose={() => setSidebarOpen(false)}
+      history={sidebarOpen ? conversations : []}
+      selectedID={conversationID}
+      onOpenChat={(id) => {
+        setFeedbackError(null);
+        selectConversation(id);
+        setSidebarOpen(false);
+      }}
+      onNewChat={() => {
+        setFeedbackError(null);
+        newChat();
+        setSidebarOpen(false);
+      }}
+      onOpenHistory={() => {
+        setSidebarOpen(false);
+        router.push('/(tabs)/history' as never);
+      }}
+      onSettings={() => {
+        setSidebarOpen(false);
+        router.push('/(tabs)/settings');
+      }}
+      onMemory={() => {
+        setSidebarOpen(false);
+        router.push('/memory');
+      }}
+      onDeviceActions={() => {
+        setSidebarOpen(false);
+        router.push('/device-actions');
+      }}
+      onReminders={() => {
+        setSidebarOpen(false);
+        router.push('/(tabs)/reminders');
+      }}
+      onWeather={() => {
+        setSidebarOpen(false);
+        router.push('/weather');
+      }}
+      onSignOut={() => {
+        setSidebarOpen(false);
+        void handleSignOut();
+      }}
+    />
+  );
 
   return (
-    <SafeAreaView
-      style={[styles.root, { backgroundColor: colors.background }]}
-      edges={['top', 'left', 'right']}>
-      <View style={styles.app}>
-        {sidebar}
-        <View style={styles.main}>
-          <ChatHeader onOpenMenu={() => setSidebarOpen(true)} menuOpen={sidebarOpen} />
-          <ChatLocation key={session.user.id} />
+    <View style={[styles.root, { backgroundColor: design.background }]}>
+      <ChatBackground />
+      <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+        <View style={[styles.column, { maxWidth: COLUMN_WIDTH }]}>
+          <AppHeader
+            title={headerTitle}
+            subtitle={headerSubtitle}
+            rightAction="menu"
+            rightAccessibilityLabel="Open PADI menu"
+            rightExpanded={sidebarOpen}
+            onRightPress={() => setSidebarOpen(true)}
+          />
+
+          <View style={styles.identityRow}>
+            <View
+              style={[
+                styles.identityPill,
+                {
+                  backgroundColor: design.identityPill.background,
+                  borderColor: design.identityPill.border,
+                },
+              ]}>
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: design.identityPill.star,
+                  fontSize: 10,
+                  lineHeight: 12,
+                }}>
+                ✦
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.identityLabel,
+                  { color: design.identityPill.text, fontSize: 8.9 * preferences.textScale },
+                ]}>
+                {identityLabel}
+              </Text>
+            </View>
+          </View>
+
           <KeyboardAvoidingView
             style={styles.thread}
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -257,7 +453,7 @@ export default function ConversationScreen() {
             <FlatList
               accessibilityLabel="Conversation messages"
               ref={listRef}
-              data={visibleChatMessages(messages, session.user.id)}
+              data={visibleMessages}
               keyExtractor={(item) => item.id}
               renderItem={({ item }) => (
                 <MessageBubble
@@ -271,53 +467,79 @@ export default function ConversationScreen() {
                   }}
                   feedbackSaving={feedbackSavingID === item.id}
                   onFeedback={handleFeedback}
+                  onRetry={(id) => void handleRetry(id)}
+                  retrying={retryingID === item.id}
                 />
               )}
-              contentContainerStyle={styles.list}
+              ListEmptyComponent={emptyState}
+              contentContainerStyle={[
+                styles.list,
+                visibleMessages.length === 0 && styles.listEmpty,
+              ]}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
               onContentSizeChange={scrollToEnd}
             />
 
-            {sendError || feedbackError ? (
+            {bannerError ? (
               <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>
-                {sendError || feedbackError}
+                {bannerError}
               </Text>
             ) : null}
 
-            <Composer
-              key={conversationID}
-              onSend={handleSend}
-              placeholder={t('chat.placeholder')}
-              sendLabel={t('chat.send')}
-              disabled={isThinking}
-            />
-            {Platform.OS === 'web' && width > 520 && (
-              <Text style={[styles.keyboardHelp, { color: colors.muted, fontSize: type.micro }]}>
-                Enter to send · Shift + Enter for a new line
-              </Text>
-            )}
+            <View style={[styles.composerDock, { paddingBottom: navSpace }]}>
+              <Composer
+                key={conversationID}
+                onSend={handleSend}
+                placeholder={premium ? 'Write to PADI…' : t('chat.placeholder')}
+                sendLabel={t('chat.send')}
+                disabled={isThinking}
+                clearDraft={retriedDraft}
+              />
+              {Platform.OS === 'web' && width > 520 ? (
+                <Text style={[styles.keyboardHelp, { color: colors.muted, fontSize: type.micro }]}>
+                  Enter to send · Shift + Enter for a new line
+                </Text>
+              ) : null}
+            </View>
           </KeyboardAvoidingView>
         </View>
-      </View>
-    </SafeAreaView>
+      </SafeAreaView>
+      <BottomNav />
+      {sidebar}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  safe: { flex: 1 },
+  column: { flex: 1, width: '100%', alignSelf: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
   loadingText: { fontFamily: fonts.regular },
-  app: { flex: 1, flexDirection: 'row' },
-  main: { flex: 1, minWidth: 0 },
-  thread: { width: '100%', maxWidth: 768, flex: 1, alignSelf: 'center' },
-  list: { paddingHorizontal: spacing.base, paddingTop: spacing.xl, gap: 26, paddingBottom: spacing.base },
+  identityRow: { alignItems: 'center', paddingTop: 12, paddingBottom: 10, paddingHorizontal: spacing.base },
+  identityPill: {
+    maxWidth: '92%',
+    minHeight: 26,
+    borderRadius: 13,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  identityLabel: { fontFamily: fonts.semibold, letterSpacing: 0.78 },
+  thread: { flex: 1, width: '100%' },
+  list: { paddingHorizontal: spacing.base, paddingTop: 4, paddingBottom: spacing.base, gap: 24 },
+  listEmpty: { flexGrow: 1, justifyContent: 'center' },
+  emptyState: { alignItems: 'center', gap: 10, paddingHorizontal: spacing.xl, paddingBottom: 40 },
+  emptyTitle: { fontFamily: fonts.heading, textAlign: 'center', letterSpacing: -0.2 },
+  emptyText: { fontFamily: fonts.regular, textAlign: 'center', maxWidth: 310 },
+  composerDock: { width: '100%' },
+  keyboardHelp: { fontFamily: fonts.regular, textAlign: 'center', paddingBottom: 8 },
+  error: { paddingHorizontal: spacing.base, paddingVertical: spacing.xs, fontFamily: fonts.medium, textAlign: 'center' },
   gate: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: spacing.lg },
   gateTitle: { fontFamily: fonts.heading, textAlign: 'center' },
   gateMessage: { fontFamily: fonts.regular, lineHeight: 25, textAlign: 'center', maxWidth: 416 },
-  gateButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 22, borderRadius: 30 },
-  keyboardHelp: { fontFamily: fonts.regular, textAlign: 'center', paddingBottom: 12 },
-  footer: { paddingTop: spacing.md, alignItems: 'center' },
-  notice: { fontFamily: fonts.regular, textAlign: 'center' },
-  error: { paddingHorizontal: spacing.base, paddingVertical: spacing.xs, fontFamily: fonts.medium, textAlign: 'center' },
+  gateButton: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 24, borderRadius: 16 },
 });

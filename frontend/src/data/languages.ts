@@ -2,8 +2,8 @@ import type { LanguageOption } from '@/types';
 
 /**
  * Onboarding step 2 — one preferred language.
- * Nigerian Pidgin, Nigerian English and standard English are deliberately three
- * separate choices, because they are three different ways of speaking.
+ * Nigerian Pidgin, Nigerian English, British English and American English are
+ * deliberately separate choices, because they are different ways of speaking.
  */
 export const LANGUAGES: LanguageOption[] = [
   {
@@ -14,17 +14,24 @@ export const LANGUAGES: LanguageOption[] = [
     featured: true,
   },
   {
+    code: 'en-GB',
+    label: 'British English',
+    nativeLabel: 'British English',
+    note: 'Standard British English',
+    featured: true,
+  },
+  {
+    code: 'en-US',
+    label: 'American English',
+    nativeLabel: 'American English',
+    note: 'Standard American English',
+    featured: true,
+  },
+  {
     code: 'pcm-NG',
     label: 'Nigerian Pidgin',
     nativeLabel: 'Naija Pidgin',
     note: 'How you dey? Make we gist.',
-    featured: true,
-  },
-  {
-    code: 'en-GB',
-    label: 'English',
-    nativeLabel: 'English',
-    note: 'Standard English',
     featured: true,
   },
   { code: 'fr-FR', label: 'French', nativeLabel: 'Français' },

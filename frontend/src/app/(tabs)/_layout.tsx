@@ -6,9 +6,9 @@ import { fonts, useColors } from '@/constants/theme';
 import { useTranslation } from '@/hooks/use-translation';
 
 /**
- * Three tabs only: the conversation, reminders and settings.
- * The conversation is the centre of the app — there is no dashboard and no
- * feature-category navigation.
+ * The approved four-tab shell: Chat, History, Settings and Profile. The native
+ * tab bar stays hidden because each screen renders the shared PADI BottomNav.
+ * Reminders remains available as a secondary route.
  */
 export default function TabLayout() {
   const colors = useColors();
@@ -42,12 +42,12 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="reminders"
+        name="history"
         options={{
-          title: t('reminders.title'),
-          tabBarAccessibilityLabel: t('reminders.title'),
+          title: 'History',
+          tabBarAccessibilityLabel: 'History',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="alarm-outline" color={color} size={size} />
+            <Ionicons name="time-outline" color={color} size={size} />
           ),
         }}
       />
@@ -58,6 +58,26 @@ export default function TabLayout() {
           tabBarAccessibilityLabel: t('settings.title'),
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="settings-outline" color={color} size={size} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="profile"
+        options={{
+          title: 'Profile',
+          tabBarAccessibilityLabel: 'Profile',
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="person-outline" color={color} size={size} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="reminders"
+        options={{
+          title: t('reminders.title'),
+          tabBarAccessibilityLabel: t('reminders.title'),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="alarm-outline" color={color} size={size} />
           ),
         }}
       />
