@@ -24,6 +24,10 @@ export const DEFAULT_PREFERENCES: Preferences = {
   deviceEmailEnabled: true,
   deviceMusicEnabled: true,
   deviceVideosEnabled: true,
+  hapticFeedbackEnabled: true,
+  appSoundEffectsEnabled: true,
+  dataSaverEnabled: false,
+  backgroundActivityEnabled: true,
 };
 
 type PreferencesContextValue = {

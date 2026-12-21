@@ -203,6 +203,10 @@ export type Preferences = {
   deviceEmailEnabled: boolean;
   deviceMusicEnabled: boolean;
   deviceVideosEnabled: boolean;
+  hapticFeedbackEnabled: boolean;
+  appSoundEffectsEnabled: boolean;
+  dataSaverEnabled: boolean;
+  backgroundActivityEnabled: boolean;
 };
 
 export type ChatSuggestion = {

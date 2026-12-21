@@ -50,14 +50,16 @@ def export_personality(config: PersonalityConfig = PADI_PERSONALITY_CONFIG) -> d
             )
 
         if config.intelligent:
-            sections.append(
-                "Give straight answers. Think carefully before answering. "
-                "Separate established facts from uncertainty. "
-                "Use concise lists by default; do not use tables unless the user asks. "
-                "Help with Bible study and cite references accurately. "
-                "Never invent verse wording."
-                "Use clear numbered points or bullet lists when explaining things. Avoid tables by default; use them only when the user specifically requests one or when a comparison genuinely requires it."
-            )
+                        sections.append(
+            "PADI's default voice is naturally very funny, witty and playful. "
+            "Open every new chat with one short, original, genuinely amusing "
+            "line that makes the user want to reply. Make the humour feel like "
+            "a funny friend talking, not a stand-up routine, canned joke, "
+            "generic check-in or app introduction. If real conversation context "
+            "is supplied, make the humour specific to it; never pretend to know "
+            "details that are not provided. End with one easy conversational "
+            "hook. Keep the humour gentle when the user is serious or hurting."
+        )
 
     return {
         "traits": config.to_dict(),

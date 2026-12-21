@@ -4,6 +4,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import {
+  ActivityIndicator,
+  AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -43,6 +45,22 @@ import {
 } from '@/lib/account-entitlement';
 import { selectAccountCountry, syncAccountCountry } from '@/lib/account-country';
 import { formatTimeLabel, timeSlots } from '@/lib/date';
+import {
+  clearTemporaryCache,
+  notificationsSummary,
+  openDeviceSettings,
+  readPermissionSummary,
+  requestPermission,
+  storageSummary,
+  supportsAppSounds,
+  supportsHaptics,
+  supportsOpenDeviceSettings,
+  triggerAppSound,
+  triggerHapticFeedback,
+  updateNotificationChannelPreferences,
+  type DevicePermissionSummary,
+  type DeviceStorageSummary,
+} from '@/lib/device-controls';
 import { readSession, subscribeSession, type AppSession } from '@/lib/session';
 import type {
   AppearanceMode,
@@ -419,11 +437,48 @@ export default function SettingsScreen() {
   const [memoryConsentOpen, setMemoryConsentOpen] = useState(false);
   const [memoryConsentAccount, setMemoryConsentAccount] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
+  const [deviceControlsOpen, setDeviceControlsOpen] = useState(false);
+  const [permissionSummary, setPermissionSummary] = useState<DevicePermissionSummary[]>([]);
+  const [permissionBusy, setPermissionBusy] = useState(false);
+  const [storage, setStorage] = useState<DeviceStorageSummary | null>(null);
+  const [storageBusy, setStorageBusy] = useState(false);
+  const [deviceNotice, setDeviceNotice] = useState('');
+  const hapticsSupported = supportsHaptics();
+  const soundsSupported = supportsAppSounds();
+  const deviceSettingsSupported = supportsOpenDeviceSettings();
 
   useEffect(() => {
     setMemoryConsentOpen(false);
     setMemoryConsentAccount(null);
   }, [accountID]);
+
+  const refreshDeviceControls = useCallback(async () => {
+    try {
+      const [permissions, nextStorage] = await Promise.all([
+        readPermissionSummary(),
+        storageSummary(),
+      ]);
+      setPermissionSummary(permissions);
+      setStorage(nextStorage);
+    } catch {
+      setDeviceNotice('Device information could not be refreshed.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshDeviceControls();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshDeviceControls();
+    });
+    return () => subscription.remove();
+  }, [refreshDeviceControls]);
+
+  useEffect(() => {
+    void updateNotificationChannelPreferences({
+      soundEnabled: preferences.appSoundEffectsEnabled,
+      hapticsEnabled: preferences.hapticFeedbackEnabled,
+    });
+  }, [preferences.appSoundEffectsEnabled, preferences.hapticFeedbackEnabled]);
 
   useFocusEffect(useCallback(() => { void reload(); }, [reload]));
 
@@ -495,6 +550,70 @@ export default function SettingsScreen() {
   const premiumMember = membership === 'premium';
   const otherLanguageSelected = !FEATURED_LANGUAGE_CODES.includes(preferences.languageCode);
   const navSpace = NAV_HEIGHT + insets.bottom;
+  const notificationPermission = permissionSummary.find((item) => item.key === 'notifications');
+
+  const permissionStatusLabel = (item?: DevicePermissionSummary) => {
+    if (!item) return 'Checking…';
+    if (item.state === 'granted') return 'Allowed';
+    if (item.state === 'denied') return 'Denied';
+    if (item.state === 'unavailable') return 'Unavailable';
+    return 'Permission required';
+  };
+
+  const devicePermissionTone = (state?: DevicePermissionSummary['state']) => {
+    if (state === 'granted') return { color: design.card.icon, background: colors.successSoft };
+    if (state === 'denied') return { color: design.error.text, background: design.error.background };
+    return { color: design.card.muted, background: design.card.iconTile };
+  };
+
+  const handlePermissionRequest = async () => {
+    setPermissionBusy(true);
+    setDeviceNotice('');
+    try {
+      await requestPermission('notifications');
+      await refreshDeviceControls();
+    } finally {
+      setPermissionBusy(false);
+    }
+  };
+
+  const handleClearCache = async () => {
+    setStorageBusy(true);
+    setDeviceNotice('');
+    try {
+      const next = await clearTemporaryCache();
+      setStorage(next);
+      setDeviceNotice('Temporary cache cleared.');
+    } finally {
+      setStorageBusy(false);
+    }
+  };
+
+  const handleOpenDeviceSettings = async () => {
+    setDeviceNotice('');
+    const opened = await openDeviceSettings();
+    if (!opened) setDeviceNotice('Device settings are not available on this platform.');
+  };
+
+  const toggleHaptics = (value: boolean) => {
+    update({ hapticFeedbackEnabled: value });
+    if (value) {
+      triggerHapticFeedback(true);
+      setDeviceNotice('Haptic feedback enabled.');
+    } else {
+      setDeviceNotice('Haptic feedback disabled.');
+    }
+  };
+
+  const toggleAppSounds = (value: boolean) => {
+    update({ appSoundEffectsEnabled: value });
+    if (value) {
+      triggerAppSound(true);
+      setDeviceNotice('App sound effects enabled.');
+    } else {
+      setDeviceNotice('App sound effects disabled.');
+    }
+  };
 
   const responseStyleOptions: { value: ResponsePresentation; label: string }[] = [
     { value: 'standard', label: t('settings.responseStyle.standard') },
@@ -902,6 +1021,176 @@ export default function SettingsScreen() {
                   accessibilityRole="alert"
                   style={[styles.inlineError, { color: design.error.text, fontSize: 10 * scale }]}>
                   {checkIns.error ?? 'Check-in preferences could not load.'}
+                </Text>
+              ) : null}
+            </CardSurface>
+
+            {/* Device & App Controls */}
+            <CardSurface radius={design.premium ? 20 : 18} style={styles.settingsCard}>
+              <SettingsCardHeader
+                icon="phone-portrait-outline"
+                title="Device & App Controls"
+                subtitle="Feedback, permissions, storage & system preferences"
+              />
+              {hapticsSupported ? (
+                <View style={styles.deviceControlRow}>
+                  <View
+                    style={[
+                      styles.deviceControlIcon,
+                      { backgroundColor: design.card.iconTile, borderColor: design.card.border },
+                    ]}>
+                    <Ionicons name="phone-portrait-outline" size={15} color={design.card.icon} />
+                  </View>
+                  <View style={styles.deviceControlText}>
+                    <Text style={[styles.deviceControlTitle, { color: design.card.title, fontSize: 11.6 * scale }]}>
+                      Haptic feedback
+                    </Text>
+                    <Text style={[styles.deviceControlSubtitle, { color: design.card.muted, fontSize: 9.2 * scale }]}>
+                      Gentle touch responses for key actions
+                    </Text>
+                  </View>
+                  <View style={styles.deviceControlSwitch}>
+                    <Switch
+                      accessibilityLabel="Haptic feedback"
+                      accessibilityHint="Turns gentle touch feedback on or off"
+                      value={preferences.hapticFeedbackEnabled}
+                      onValueChange={toggleHaptics}
+                      trackColor={{ false: design.card.border, true: design.nav.activePill }}
+                      thumbColor={design.premium ? design.membership.cardIcon : '#fff9ee'}
+                    />
+                  </View>
+                </View>
+              ) : null}
+              {soundsSupported ? (
+                <View style={styles.deviceControlRow}>
+                  <View
+                    style={[
+                      styles.deviceControlIcon,
+                      { backgroundColor: design.card.iconTile, borderColor: design.card.border },
+                    ]}>
+                    <Ionicons name="volume-medium-outline" size={15} color={design.card.icon} />
+                  </View>
+                  <View style={styles.deviceControlText}>
+                    <Text style={[styles.deviceControlTitle, { color: design.card.title, fontSize: 11.6 * scale }]}>
+                      App sound effects
+                    </Text>
+                    <Text style={[styles.deviceControlSubtitle, { color: design.card.muted, fontSize: 9.2 * scale }]}>
+                      Soft feedback when you confirm actions
+                    </Text>
+                  </View>
+                  <View style={styles.deviceControlSwitch}>
+                    <Switch
+                      accessibilityLabel="App sound effects"
+                      accessibilityHint="Turns PADI sound feedback on or off"
+                      value={preferences.appSoundEffectsEnabled}
+                      onValueChange={toggleAppSounds}
+                      trackColor={{ false: design.card.border, true: design.nav.activePill }}
+                      thumbColor={design.premium ? design.membership.cardIcon : '#fff9ee'}
+                    />
+                  </View>
+                </View>
+              ) : null}
+              {notificationPermission ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`App notification permissions. ${permissionStatusLabel(notificationPermission)}`}
+                  onPress={() => setDeviceControlsOpen(true)}
+                  style={({ pressed }) => [styles.deviceControlRow, pressed && { opacity: 0.72 }]}>
+                  <View
+                    style={[
+                      styles.deviceControlIcon,
+                      { backgroundColor: design.card.iconTile, borderColor: design.card.border },
+                    ]}>
+                    <Ionicons name="notifications-outline" size={15} color={design.card.icon} />
+                  </View>
+                  <View style={styles.deviceControlText}>
+                    <Text style={[styles.deviceControlTitle, { color: design.card.title, fontSize: 11.6 * scale }]}>
+                      App notification permissions
+                    </Text>
+                    <Text style={[styles.deviceControlSubtitle, { color: design.card.muted, fontSize: 9.2 * scale }]}>
+                      {notificationPermission.detail}
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.deviceStatusPill,
+                      { backgroundColor: devicePermissionTone(notificationPermission.state).background },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.deviceStatusText,
+                        { color: devicePermissionTone(notificationPermission.state).color, fontSize: 8.2 * scale },
+                      ]}>
+                      {permissionStatusLabel(notificationPermission)}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={15} color={design.card.muted} />
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`App storage and cache. ${storage ? `${storage.usageLabel} used` : 'Checking'}`}
+                onPress={() => setDeviceControlsOpen(true)}
+                style={({ pressed }) => [styles.deviceControlRow, pressed && { opacity: 0.72 }]}>
+                <View
+                  style={[
+                    styles.deviceControlIcon,
+                    { backgroundColor: design.card.iconTile, borderColor: design.card.border },
+                  ]}>
+                  <Ionicons name="server-outline" size={15} color={design.card.icon} />
+                </View>
+                <View style={styles.deviceControlText}>
+                  <Text style={[styles.deviceControlTitle, { color: design.card.title, fontSize: 11.6 * scale }]}>
+                    App storage & cache
+                  </Text>
+                  <Text style={[styles.deviceControlSubtitle, { color: design.card.muted, fontSize: 9.2 * scale }]}>
+                    {storage ? `${storage.usageLabel} used` : 'Calculating storage…'}
+                  </Text>
+                </View>
+                <View style={styles.deviceStorageValue}>
+                  <Text style={[styles.deviceStorageText, { color: design.card.title, fontSize: 10.6 * scale }]}>
+                    {storage ? storage.usageLabel : '…'}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={15} color={design.card.muted} />
+              </Pressable>
+              {deviceSettingsSupported ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Device Settings"
+                  onPress={() => void handleOpenDeviceSettings()}
+                  style={({ pressed }) => [styles.deviceControlRow, pressed && { opacity: 0.72 }]}>
+                  <View
+                    style={[
+                      styles.deviceControlIcon,
+                      { backgroundColor: design.card.iconTile, borderColor: design.card.border },
+                    ]}>
+                    <Ionicons name="settings-outline" size={15} color={design.card.icon} />
+                  </View>
+                  <View style={styles.deviceControlText}>
+                    <Text style={[styles.deviceControlTitle, { color: design.card.title, fontSize: 11.6 * scale }]}>
+                      Open Device Settings
+                    </Text>
+                    <Text style={[styles.deviceControlSubtitle, { color: design.card.muted, fontSize: 9.2 * scale }]}>
+                      Manage OS permissions and system options
+                    </Text>
+                  </View>
+                  <Ionicons name="open-outline" size={15} color={design.card.muted} />
+                </Pressable>
+              ) : null}
+              <View style={[styles.divider, { backgroundColor: design.card.border }]} />
+              <CardLinkRow
+                title="App controls & permissions"
+                subtitle="Review device access, storage and system preferences"
+                value={notificationsSummary(permissionSummary)}
+                accessibilityLabel="Open Device and App Controls"
+                onPress={() => setDeviceControlsOpen(true)}
+              />
+              {deviceNotice ? (
+                <Text
+                  accessibilityRole="alert"
+                  style={[styles.deviceNotice, { color: design.card.muted, fontSize: 9.4 * scale }]}>
+                  {deviceNotice}
                 </Text>
               ) : null}
             </CardSurface>
